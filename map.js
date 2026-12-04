@@ -63,7 +63,6 @@ const initialArchiveTitle = "2025-11-01 ～ 2026-10-31";
 const profileThresholds = {all:initialThreshold,weekday:initialThreshold,weekend:initialThreshold};
 const compactLayout = matchMedia("(max-width:770px),(pointer:coarse) and (hover:none)");
 const touchPrimary = matchMedia("(pointer:coarse) and (hover:none)");
-const heatSide = matchMedia("(min-width:1180px) and (hover:hover)");
 const reducedMotion = matchMedia("(prefers-reduced-motion:reduce)");
 const pinchDecay = 110;
 const pinchDuration = 300;
@@ -1347,12 +1346,9 @@ function heatmap() {
       button.type = "button";
       button.setAttribute("aria-label",districts ? a+" 至 "+b+"，"+fmt(count)+" 筆旅次" : linesFor({edge:entry.edge}).join("，"));
       button.addEventListener("click",() => {
-        const restoreFocus = document.activeElement===button;
-        if (!heatSide.matches) dialog.close();
-        if (districts) {
-          focusDistrictPair(a,b);
-          if (restoreFocus && dialog.open) dialog.querySelector(".matrix tbody button")?.focus();
-        } else focusPair(entry.edge);
+        dialog.close();
+        if (districts) focusDistrictPair(a,b);
+        else focusPair(entry.edge);
       });
       td.append(button);
     }
@@ -1382,11 +1378,7 @@ function heatmap() {
     key.append(swatch,document.createTextNode(label));
     return key;
   }));
-  if (!dialog.open) {
-    dialog.classList.toggle("heat-side",heatSide.matches);
-    if (heatSide.matches) dialog.show();
-    else dialog.showModal();
-  }
+  if (!dialog.open) dialog.showModal();
 }
 
 function pointer(event) {
@@ -1886,11 +1878,6 @@ function bindInputs() {
     controls.min.value = profileThresholds[state.profile];
   });
   byId("heat-open").addEventListener("click",heatmap);
-  const dialog = byId("heat");
-  heatSide.addEventListener("change",() => { if (dialog.open) dialog.close(); });
-  dialog.addEventListener("keydown",event => {
-    if (event.key==="Escape" && dialog.classList.contains("heat-side")) dialog.close();
-  });
   for (const button of byId("matrix-modes").children) {
     button.addEventListener("click",() => {
       state.matrixMode = button.dataset.matrix;

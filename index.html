@@ -70,13 +70,23 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
 .legend-toggle{margin:0 0 .35rem;padding:.3rem .65rem}
 .legend-ends{color:var(--muted);margin:.15rem 0;font-size:.75rem}
 .dot.origin{background:#3ebbf8}
-@media(min-width:1180px) and (hover:hover){
- body:has(#heat.heat-side[open]) .frame{grid-template-columns:minmax(0,1fr) clamp(510px,45vw,760px)}
- body:has(#heat.heat-side[open]) .panel{visibility:hidden}
- #heat.heat-side[open]{position:fixed;inset:0 0 0 auto;margin:0;width:clamp(510px,45vw,760px);height:100dvh;max-width:none;max-height:none;border-radius:0;display:flex;flex-direction:column;overflow:hidden}
- #heat.heat-side .matrix-scroll{max-height:none;min-height:0;flex:1 1 auto}
- .map-feedback{bottom:90px}
+@media(min-width:771px) and (hover:hover){
+ #heat[open]{position:fixed;inset:0;margin:auto;width:min(1280px,94vw);max-width:none;max-height:89dvh;padding:20px 23px;display:flex;flex-direction:column;overflow:hidden;background:#172125}
+ #heat::backdrop{background:#060a0dd1}
+ #heat .dialog-head h2{font-size:1.35rem}
+ #matrix-period{margin-top:.4rem;font-size:.875rem}
+ #heat .matrix-scroll{max-height:none;min-height:0;flex:1 1 auto;overscroll-behavior:contain}
+ #heat .matrix{width:100%}
+ #heat .matrix th{background:#172125}
+ #heat .matrix :is(th,td){padding:3px 6px}
+ #heat .matrix td button{display:block;width:100%;min-height:24px}
+ #heat .matrix td.total-cell{background:#172125;text-align:right}
+ #heat .matrix tr>:last-child{position:sticky;right:0;z-index:1}
+ #heat .matrix thead th:last-child{z-index:3}
+ #heat .matrix tfoot :is(th,td){position:sticky;bottom:0;border-top:1px solid var(--line);z-index:2}
+ #heat .matrix tfoot :is(th,:last-child){z-index:3}
 }
+@media(min-width:1180px) and (hover:hover){.map-feedback{bottom:90px}}
 @media(max-width:770px),(pointer:coarse) and (hover:none){
  .filter-chips{top:120px;max-width:calc(100% - 112px)}
  .filter-chips button{min-height:36px;max-width:186px}
@@ -230,7 +240,7 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
  </aside>
 </main>
 <dialog id="heat" aria-labelledby="heat-title">
- <div class="dialog-head"><div><h2 id="heat-title">YouBike 借還熱圖</h2><p class="muted" id="matrix-period"></p></div><form method="dialog"><button type="submit">關閉</button></form></div>
+ <div class="dialog-head"><div><h2 id="heat-title">YouBike 借還熱圖</h2><p class="muted" id="matrix-period"></p></div><form method="dialog"><button type="submit" autofocus>關閉熱圖</button></form></div>
  <div class="matrix-switch" id="matrix-modes" role="group" aria-label="熱圖統計層級">
   <button type="button" data-matrix="district" aria-pressed="false">行政區起訖</button>
   <button type="button" data-matrix="station" aria-pressed="true">站點起訖</button>
@@ -242,6 +252,6 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
 <script defer src="bike-data.js?v=week-profiles"></script>
 <script defer src="basemap.js?v=site-boundary"></script>
 <script defer src="osm-data.js"></script>
-<script defer src="map.js?v=click-reverse-link-flat"></script>
+<script defer src="map.js?v=centered-heatmap-flat"></script>
 </body>
 </html>
