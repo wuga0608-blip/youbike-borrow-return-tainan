@@ -13,10 +13,12 @@ const arcPalette = [
   [0,[62,187,248]],[300,[71,233,213]],[650,[255,226,103]],[1200,[255,158,74]],[2000,[255,113,123]],
 ];
 const arcStyleCache = new WeakMap();
+const osmCellSize = 2400;
 const desktopMaximumPitch = 1.45;
 const desktopTilt = .62;
 const profileNames = {all:"全部旅次",weekday:"YouBike 2.0 週間群像",weekend:"YouBike 2.0 週末群像"};
 const maxStationLinks = 1000;
+const touchPreviewLinkLimit = 180;
 const monthlyLoopClasses = [
   {minimum:50,metres:100,colour:[255,192,132]},
   {minimum:100,metres:250,colour:[255,162,119]},
@@ -32,30 +34,48 @@ const stations = data?.stations.map(([uid,name,p,district,address,capacity], id)
 )) || [];
 const camera = {x:0,y:0,scale:0,angle:0,pitch:0,w:0,h:0,pixel:1};
 const cityViews = {city:null,centre:[-2000,-1900,13600],base:null,rail:null};
+// In the reference, the 500 m bar spans 88 of 732 image pixels at 1.5×.
+const baseReferenceWidth = 488;
+const baseViewSpan = 4160;
 const scopeNames = {base:"計畫區",city:"全臺南",rail:"臺南車站"};
 const scopeRadius = 500;
 const routeRadius = 100;
 const flowPresets = [10,30,50,150,500,1000];
+const tripLayerModes = [
+  {label:"站間連線",links:true,loops:false},
+  {label:"同站借還",links:false,loops:true},
+  {label:"全部顯示",links:true,loops:true},
+];
 const heatColors = ["#26343f","#253f3e","#285851","#327767","#519e7d","#aaebbb"];
 const heatLimits = [1,10,100,500,2000];
-const directions = {base:"both",rail:"both"};
+const directions = {base:"in",rail:"both"};
 const scopeStations = new Map();
-const monthValues = [];
-const calendarMonths = data ? data.months.slice().reverse() : [];
+const monthValues = data?.months ?? [];
+const calendarMonths = monthValues.slice().reverse();
 const routeGroups = new Map();
 const state = {
-  epoch:0,pairs:null,filtered:[],visible:[],selected:null,tracked:null,view:"base",busy:false,route:"",
+  epoch:0,pairs:null,filtered:[],visible:[],visibleLinks:[],selected:null,tracked:null,view:"base",busy:false,route:"",
   profile:"all",period:null,loopClasses:monthlyLoopClasses,matrixMode:"station",districtPair:null,stationTotals:null,
 };
-const monthlyThreshold = 50;
 const aggregateThreshold = 1000;
-const profileThresholds = {all:monthlyThreshold,weekday:monthlyThreshold,weekend:monthlyThreshold};
+const initialThreshold = 150;
+const initialArchiveTitle = "2025-11-01 ～ 2026-10-31";
+const profileThresholds = {all:initialThreshold,weekday:initialThreshold,weekend:initialThreshold};
 const compactLayout = matchMedia("(max-width:770px),(pointer:coarse) and (hover:none)");
 const touchPrimary = matchMedia("(pointer:coarse) and (hover:none)");
 const heatSide = matchMedia("(min-width:1180px) and (hover:hover)");
+const reducedMotion = matchMedia("(prefers-reduced-motion:reduce)");
+const pinchDecay = 110;
+const pinchDuration = 300;
 let inputMode = touchPrimary.matches ? "touch" : "mouse";
-let touchRotate = false;
-let thresholdMessageTimer;
+let touchMoving = false;
+let touchHasContacts = false;
+let mobileMotion = null;
+let mobilePitch = desktopTilt;
+let mapMessageTimer;
+let monthPrefetchTimer;
+let sliderPointer = null;
+let sliderMoving = false;
 let geometry;
 let frame = 0;
 let hitPoints = [];
@@ -85,14 +105,51 @@ function pathsToCanvas(paths, closed=false) {
   return shape;
 }
 
-function osmPaths(paths,closed=false) {
-  const shape = new Path2D();
+function buildOsmLayer(paths,closed) {
+  const cells = new Map();
   for (const path of paths) {
     if (path.length<4) continue;
+    let xmin = path[0], xmax = xmin, ymin = path[1], ymax = ymin;
+    for (let i=2;i<path.length;i+=2) {
+      xmin = Math.min(xmin,path[i]); xmax = Math.max(xmax,path[i]);
+      ymin = Math.min(ymin,path[i+1]); ymax = Math.max(ymax,path[i+1]);
+    }
+    const key = Math.floor((xmin+xmax)/(2*osmCellSize))+":"+Math.floor((ymin+ymax)/(2*osmCellSize));
+    let cell = cells.get(key);
+    if (!cell) {
+      cell = {shape:new Path2D(),bounds:[xmin,ymin,xmax,ymax]};
+      cells.set(key,cell);
+    }
+    const {shape,bounds} = cell;
+    bounds[0] = Math.min(bounds[0],xmin); bounds[1] = Math.min(bounds[1],ymin);
+    bounds[2] = Math.max(bounds[2],xmax); bounds[3] = Math.max(bounds[3],ymax);
     shape.moveTo(path[0],path[1]);
     for (let i=2;i<path.length;i+=2) shape.lineTo(path[i],path[i+1]);
     if (closed) shape.closePath();
   }
+  return {cells:[...cells.values()],visible:[],shape:new Path2D()};
+}
+
+function viewportGroundBounds() {
+  // Keep strokes just outside the viewport whose widths cross its edge.
+  const padding = 12;
+  const left = -padding, right = camera.w+padding, top = -padding, bottom = camera.h+padding;
+  const corners = [[left,top],[right,top],[left,bottom],[right,bottom]].map(unproject);
+  const x = corners.map(point => point[0]), y = corners.map(point => point[1]);
+  return [Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)];
+}
+
+function visibleOsmPath(layer,[left,bottom,right,top]) {
+  const visible = layer.cells.filter(({bounds:[xmin,ymin,xmax,ymax]}) =>
+    xmin<=right && xmax>=left && ymin<=top && ymax>=bottom);
+  if (visible.length===layer.visible.length && visible.every((cell,index) => cell===layer.visible[index])) {
+    return layer.shape;
+  }
+  // A single fill preserves even-odd holes when their rings sit in different cells.
+  const shape = new Path2D();
+  for (const cell of visible) shape.addPath(cell.shape);
+  layer.visible = visible;
+  layer.shape = shape;
   return shape;
 }
 
@@ -101,6 +158,25 @@ function centroidLabel(polygons) {
   const ring = polygons.reduce((longest, polygon) => polygon[0].length > longest.length ? polygon[0] : longest, []);
   const [x,y] = ring.reduce(([sx,sy], [px,py]) => [sx+px,sy+py], [0,0]);
   return [x/ring.length,y/ring.length];
+}
+
+function largestAreaCentre(polygons) {
+  let largest = 0, centre = null;
+  for (const [ring] of polygons) {
+    let area = 0, xMoment = 0, yMoment = 0;
+    for (let i=0;i<ring.length;i++) {
+      const [x,y] = ring[i], [nextX,nextY] = ring[(i+1)%ring.length];
+      const cross = x*nextY-nextX*y;
+      area += cross;
+      xMoment += (x+nextX)*cross;
+      yMoment += (y+nextY)*cross;
+    }
+    if (Math.abs(area)>largest) {
+      largest = Math.abs(area);
+      centre = [xMoment/(3*area),yMoment/(3*area)];
+    }
+  }
+  return centre;
 }
 
 function invalidate() {
@@ -138,6 +214,70 @@ function zoom(ratio,anchor=middle()) {
   reposition(anchor, () => { camera.scale = clamp(camera.scale*ratio,.003,.6); });
 }
 
+function stopMobileMotion() {
+  mobileMotion = null;
+  if (!touchHasContacts) setTouchMoving(false);
+}
+
+function startMobileMotion(motion) {
+  mobileMotion = motion;
+  setTouchMoving(true);
+  invalidate();
+}
+
+function panMobile(from,to) {
+  if (reducedMotion.matches) {
+    reposition(from,() => {},to);
+    return;
+  }
+  const motion = mobileMotion?.kind==="pan" ? mobileMotion : {kind:"pan",dx:0,dy:0,last:null};
+  motion.dx += to[0]-from[0];
+  motion.dy += to[1]-from[1];
+  startMobileMotion(motion);
+}
+
+function zoomMobile(ratio) {
+  if (reducedMotion.matches) {
+    stopMobileMotion();
+    zoom(ratio);
+    return;
+  }
+  const active = mobileMotion?.kind==="zoom" ? mobileMotion : null;
+  const target = clamp((active?.target ?? camera.scale)*ratio,.003,.6);
+  if (target===camera.scale && !active) return;
+  startMobileMotion({kind:"zoom",target,point:middle(),last:active?.last ?? null});
+}
+
+function advanceMobileMotion(time) {
+  const motion = mobileMotion;
+  if (motion.kind==="pinch") {
+    const elapsed = clamp(time-motion.start,motion.elapsed,pinchDuration);
+    const distance = motion.velocity*pinchDecay*(Math.exp(-motion.elapsed/pinchDecay)-Math.exp(-elapsed/pinchDecay));
+    zoom(Math.exp(distance),motion.point);
+    motion.elapsed = elapsed;
+    if (elapsed===pinchDuration || camera.scale===.003 || camera.scale===.6) stopMobileMotion();
+    return;
+  }
+  const elapsed = motion.last===null ? 16 : clamp(time-motion.last,0,48);
+  motion.last = time;
+  if (motion.kind==="zoom") {
+    const distance = Math.log(motion.target/camera.scale);
+    const remaining = Math.exp(-elapsed/58);
+    const done = Math.abs(distance*remaining)<.0015;
+    zoom(done ? motion.target/camera.scale : Math.exp(distance*(1-remaining)),motion.point);
+    if (done) stopMobileMotion();
+  } else {
+    const remaining = Math.exp(-elapsed/23);
+    const done = Math.hypot(motion.dx,motion.dy)*remaining<.15;
+    const dx = motion.dx*(done ? 1 : 1-remaining), dy = motion.dy*(done ? 1 : 1-remaining);
+    const centre = middle();
+    reposition(centre,() => {},[centre[0]+dx,centre[1]+dy]);
+    motion.dx -= dx;
+    motion.dy -= dy;
+    if (done) stopMobileMotion();
+  }
+}
+
 function fit(points) {
   const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
   camera.x = (Math.min(...xs)+Math.max(...xs))/2;
@@ -155,7 +295,9 @@ function chooseView(view) {
   const preset = cityViews[view];
   if (preset) {
     [camera.x,camera.y] = preset;
-    camera.scale = Math.min(camera.w,camera.h)/preset[2];
+    const shortSide = Math.min(camera.w,camera.h);
+    const referenceWidth = view==="base" ? Math.min(shortSide,baseReferenceWidth) : shortSide;
+    camera.scale = referenceWidth/preset[2];
   } else {
     fit(stations.map(station => station.p));
   }
@@ -164,7 +306,7 @@ function chooseView(view) {
 
 function changeScope(view, writeHash=false) {
   if (!Object.hasOwn(scopeNames,view)) return;
-  if (touchRotate) setTouchRotate(false);
+  stopMobileMotion();
   if (rotationAnchor) setRotationAnchor(null);
   if (state.view!==view) {
     state.view = view;
@@ -206,13 +348,32 @@ function resize() {
   const bounds = byId("stage").getBoundingClientRect();
   camera.w = bounds.width;
   camera.h = bounds.height;
-  camera.pixel = Math.min(devicePixelRatio || 1,2);
-  canvas.width = Math.round(camera.w*camera.pixel);
-  canvas.height = Math.round(camera.h*camera.pixel);
+  resizeCanvas();
   if (!camera.scale && camera.w && camera.h) {
     camera.scale = .02;
     chooseView(state.view);
   }
+  invalidate();
+}
+
+function resizeCanvas() {
+  camera.pixel = Math.min(devicePixelRatio || 1,touchMoving || sliderMoving ? 1 : 2);
+  const width = Math.round(camera.w*camera.pixel), height = Math.round(camera.h*camera.pixel);
+  if (canvas.width!==width) canvas.width = width;
+  if (canvas.height!==height) canvas.height = height;
+}
+
+function setTouchMoving(moving) {
+  if (touchMoving===moving) return;
+  touchMoving = moving;
+  resizeCanvas();
+  invalidate();
+}
+
+function setSliderMoving(moving) {
+  if (sliderMoving===moving) return;
+  sliderMoving = moving;
+  resizeCanvas();
   invalidate();
 }
 
@@ -235,7 +396,7 @@ function visiblePoint([x,y], padding=0) {
   return x > -padding && y > -padding && x < camera.w+padding && y < camera.h+padding;
 }
 
-function drawBase() {
+function drawBase(preview=false) {
   ctx.fillStyle = "#10191d";
   ctx.fillRect(0,0,camera.w,camera.h);
   ctx.save();
@@ -244,21 +405,24 @@ function drawBase() {
   ctx.fill(geometry.districts,"evenodd");
   const streetMap = geometry.osm;
   if (streetMap) {
+    const bounds = viewportGroundBounds();
     ctx.fillStyle = "#142932";
-    ctx.fill(streetMap.water,"evenodd");
+    ctx.fill(visibleOsmPath(streetMap.water,bounds),"evenodd");
     if (camera.scale>.022) {
       ctx.fillStyle = "#1d302b";
-      ctx.fill(streetMap.parks,"evenodd");
-      stroke(streetMap.minor,"#28363a",camera.scale>.055 ? .88 : .58);
+      ctx.fill(visibleOsmPath(streetMap.parks,bounds),"evenodd");
+      if (!preview) stroke(visibleOsmPath(streetMap.minor,bounds),"#28363a",camera.scale>.055 ? .88 : .58);
     }
-    if (camera.scale>.075) {
+    if (!preview && camera.scale>.075) {
       ctx.fillStyle = "#272f30";
-      ctx.fill(streetMap.buildings,"evenodd");
+      ctx.fill(visibleOsmPath(streetMap.buildings,bounds),"evenodd");
     }
-    stroke(streetMap.rivers,"#294550",camera.scale>.035 ? 1.4 : .82);
-    stroke(streetMap.streets,"#35454a",camera.scale>.035 ? 1.22 : .63);
-    stroke(streetMap.main,"#4a585b",camera.scale>.035 ? 1.75 : .85);
-    stroke(streetMap.rail,"#637276",.85,[2,4]);
+    stroke(visibleOsmPath(streetMap.rivers,bounds),"#294550",camera.scale>.035 ? 1.4 : .82);
+    if (!preview || camera.scale>.022) {
+      stroke(visibleOsmPath(streetMap.streets,bounds),"#35454a",camera.scale>.035 ? 1.22 : .63);
+    }
+    stroke(visibleOsmPath(streetMap.main,bounds),"#4a585b",camera.scale>.035 ? 1.75 : .85);
+    stroke(visibleOsmPath(streetMap.rail,bounds),"#637276",.85,[2,4]);
   } else {
     stroke(geometry.roads,"#2d3b3d",camera.scale>.045 ? 1.1 : .65);
     stroke(geometry.rail,"#667578",.8,[2,4]);
@@ -287,12 +451,15 @@ function drawBase() {
   }
   const label = project(geometry.siteLabel);
   if (visiblePoint(label)) {
+    ctx.save();
+    ctx.textBaseline = "middle";
     ctx.font = 'bold 13px "Microsoft JhengHei",sans-serif';
     ctx.strokeStyle = "#122025";
     ctx.lineWidth = 3.5;
-    ctx.strokeText("計畫區",label[0],label[1]-9);
+    ctx.strokeText("計畫區",...label);
     ctx.fillStyle = "#bafbe6";
-    ctx.fillText("計畫區",label[0],label[1]-9);
+    ctx.fillText("計畫區",...label);
+    ctx.restore();
   }
 }
 
@@ -310,8 +477,19 @@ function arcStyle(edge) {
   const metres = Math.hypot(to[0]-from[0],to[1]-from[1]);
   const height = Math.min(3400,Math.max(metres*.34,15));
   const steps = metres>4500 ? 38 : 22;
-  const colours = Array.from({length:steps},(_,i) => arcColor(metres*(i+.5)/steps));
-  const style = {height,steps,colours,from,to};
+  let colours, stops;
+  const style = {height,steps,from,to,
+    get colours() {
+      return colours ??= Array.from({length:steps},(_,i) => arcColor(metres*(i+.5)/steps));
+    },
+    get stops() {
+      if (stops) return stops;
+      stops = arcPalette.filter(([distance]) => distance<metres)
+        .map(([distance,rgb]) => [distance/metres,"rgb("+rgb+")"]);
+      stops.push([1,arcColor(metres)]);
+      return stops;
+    },
+  };
   arcStyleCache.set(edge,style);
   return style;
 }
@@ -352,67 +530,118 @@ function drawLoop(edge,highlighted) {
   hitArcs.push({edge,centre,radiusX,radiusY});
 }
 
-function drawArc(edge, highlighted) {
+function projectArc(edge) {
+  const style = arcStyle(edge);
+  const [x,y] = project(style.from), [endX,endY] = project(style.to);
+  const dx = endX-x, dy = endY-y;
+  const rise = style.height*Math.sin(camera.pitch)*camera.scale;
+  const controlY = y+dy/2-2*rise;
+  const bounds = [Math.min(x,endX),Math.min(y,controlY,endY),Math.max(x,endX),Math.max(y,controlY,endY)];
+  if (bounds[2]<-10 || bounds[0]>camera.w+10 || bounds[3]<-10 || bounds[1]>camera.h+10) return null;
+  return {edge,style,x,y,endX,endY,dx,dy,rise,controlY,bounds};
+}
+
+function drawArc(arc, highlighted, fast, preview) {
+  const {edge,style,x,y,endX,endY,dx,dy,rise,controlY} = arc;
   const intensity = Math.log10(edge.count+1);
   const alpha = state.selected ? (highlighted ? .97 : .14) : Math.min(.67,.29+intensity*.10);
-  const {height,steps,colours,from,to} = arcStyle(edge);
-  const hull = [project(from),project([(from[0]+to[0])/2,(from[1]+to[1])/2],2*height),project(to)];
-  const xs = hull.map(p => p[0]), ys = hull.map(p => p[1]);
-  const bounds = [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];
-  if (bounds[2]<-10 || bounds[0]>camera.w+10 || bounds[3]<-10 || bounds[1]>camera.h+10) return;
+  const alongX = rise && Math.abs(dx)>=Math.max(3,Math.abs(dy)*.2);
+  const useGradient = fast && (!rise || alongX || preview);
+  const steps = useGradient && !rise ? 1 : style.steps;
   const path = [];
   for (let i=0;i<=steps;i++) {
-    const t = i/steps, z = 4*height*t*(1-t);
-    path.push(project([from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t],z));
+    const t = i/steps;
+    path.push([x+dx*t,y+dy*t-4*rise*t*(1-t)]);
   }
   ctx.globalAlpha = alpha;
   ctx.lineWidth = (highlighted ? 1.5 : 0)+.85+intensity*.62;
   ctx.beginPath();
-  ctx.moveTo(...path[0]);
-  ctx.strokeStyle = colours[0];
-  for (let i=1;i<=steps;i++) {
-    if (i>1 && colours[i-1]!==colours[i-2]) {
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(...path[i-1]);
-      ctx.strokeStyle = colours[i-1];
+  ctx.moveTo(x,y);
+  if (useGradient) {
+    // The projected x coordinate varies linearly along a raised arc.
+    const gradientY = alongX ? y : endY;
+    const gradient = ctx.createLinearGradient(x,y,endX,gradientY);
+    for (const [position,colour] of style.stops) gradient.addColorStop(position,colour);
+    ctx.strokeStyle = x===endX && y===gradientY ? style.stops.at(-1)[1] : gradient;
+    if (rise) ctx.quadraticCurveTo(x+dx/2,controlY,endX,endY);
+    else ctx.lineTo(endX,endY);
+  } else {
+    const {colours} = style;
+    ctx.strokeStyle = colours[0];
+    for (let i=1;i<=steps;i++) {
+      if (i>1 && colours[i-1]!==colours[i-2]) {
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(...path[i-1]);
+        ctx.strokeStyle = colours[i-1];
+      }
+      ctx.lineTo(...path[i]);
     }
-    ctx.lineTo(...path[i]);
   }
   ctx.stroke();
   ctx.globalAlpha = 1;
-  hitArcs.push({edge,path,bounds});
+  arc.path = path;
+  hitArcs.push(arc);
 }
 
-function draw() {
+function drawStationLinks(held,station,fast,preview) {
+  const links = state.visibleLinks;
+  if (preview) {
+    const nearView = [];
+    for (let i=links.length-1;i>=0 && nearView.length<touchPreviewLinkLimit;i--) {
+      if (links[i]===held) continue;
+      const arc = projectArc(links[i]);
+      if (arc) nearView.push(arc);
+    }
+    for (let i=nearView.length-1;i>=0;i--) {
+      const arc = nearView[i];
+      drawArc(arc,station===arc.edge.a || station===arc.edge.b,fast,true);
+    }
+  } else {
+    for (const edge of links) {
+      if (edge===held) continue;
+      const arc = projectArc(edge);
+      if (arc) drawArc(arc,station===edge.a || station===edge.b,fast,false);
+    }
+  }
+  if (held && held.a!==held.b && byId("show-links").checked) {
+    const arc = projectArc(held);
+    if (arc) drawArc(arc,true,fast,preview);
+  }
+}
+
+function draw(time=performance.now()) {
+  if (mobileMotion) advanceMobileMotion(time);
   frame = 0;
   if (!camera.scale || !geometry) return;
   ctx.setTransform(camera.pixel,0,0,camera.pixel,0,0);
   ctx.lineJoin = ctx.lineCap = "round";
-  drawBase();
+  const preview = touchMoving || sliderMoving;
+  drawBase(preview);
   hitArcs = [];
   hitPoints = [];
-  const held = state.busy ? null : state.selected?.edge;
+  const held = state.pairs ? state.selected?.edge : null;
   const station = state.selected?.station?.id;
+  const fastArcs = compactLayout.matches;
   for (const edge of state.visible) {
     if (edge.a===edge.b && edge!==held) drawLoop(edge,station===edge.a);
   }
   if (held && held.a===held.b && byId("show-loops").checked) drawLoop(held,true);
-  for (const edge of state.visible) {
-    if (edge.a!==edge.b && edge!==held) drawArc(edge,station===edge.a || station===edge.b);
-  }
-  if (held && held.a!==held.b && byId("show-links").checked) drawArc(held,true);
+  drawStationLinks(held,station,fastArcs,preview);
   const chosen = new Set([endpoint(controls.rent.value),endpoint(controls.back.value),
     held?.a,held?.b,state.selected?.station?.id]);
+  const origin = held && held.a!==held.b ? held.a : null;
   ctx.textAlign = "left";
   ctx.font = '12px "Microsoft JhengHei",sans-serif';
+  const scope = scopeStations.get(state.view);
+  const showLabels = byId("labels").checked && camera.scale>.045;
   for (const station of stations) {
     const p = project(station.p);
     if (!visiblePoint(p,8)) continue;
     const active = chosen.has(station.id);
-    const scoped = scopeStations.get(state.view)?.has(station.id);
+    const scoped = scope?.has(station.id);
     const radius = active ? 5 : scoped ? 3 : camera.scale>.04 ? 2.7 : 1.7;
-    ctx.fillStyle = active ? "#f9d277" : scoped ? "#182528" : "#b9e8df";
+    ctx.fillStyle = station.id===origin ? "#3ebbf8" : active ? "#f9d277" : scoped ? "#182528" : "#b9e8df";
     ctx.beginPath();
     ctx.arc(...p,radius,0,2*Math.PI);
     ctx.fill();
@@ -422,26 +651,40 @@ function draw() {
       ctx.stroke();
     }
     hitPoints.push({station,p});
-    if (active || (byId("labels").checked && camera.scale>.045)) {
+    if (active || showLabels) {
       ctx.strokeStyle = "#122025";
       ctx.lineWidth = 3;
       ctx.strokeText(station.name,p[0]+7,p[1]-5);
       ctx.fillText(station.name,p[0]+7,p[1]-5);
     }
   }
-  byId("north-arrow").style = "display:inline-block;transform:rotate("+(-camera.angle)+"rad)";
-  byId("tilt").setAttribute("aria-pressed",camera.pitch>.2);
-  const touchView = byId("touch-view");
-  const viewLabel = camera.pitch>.2 ? "2D" : "3D";
-  if (touchView.textContent!==viewLabel) {
-    touchView.textContent = viewLabel;
-    touchView.setAttribute("aria-label","切換至 "+viewLabel+" 視角");
+  const rotation = "rotate("+(-camera.angle)+"rad)";
+  for (const id of ["north-arrow","mobile-north-arrow"]) {
+    const arrow = byId(id);
+    if (arrow.style.transform!==rotation) {
+      arrow.style.display = "inline-block";
+      arrow.style.transform = rotation;
+    }
   }
-  const target = 85/camera.scale;
+  const tilt = byId("tilt");
+  const angled = String(camera.pitch>.2);
+  if (tilt.getAttribute("aria-pressed")!==angled) tilt.setAttribute("aria-pressed",angled);
+  const mobileTilt = byId("mobile-tilt");
+  const viewLabel = camera.pitch>.01 ? "2D" : "3D";
+  if (mobileTilt.textContent!==viewLabel) {
+    mobileTilt.textContent = viewLabel;
+    mobileTilt.setAttribute("aria-pressed",camera.pitch>.01);
+    mobileTilt.setAttribute("aria-label","切換至 "+viewLabel+" 視角");
+  }
+  const target = Math.min(85,camera.w*.2)/camera.scale;
   const order = 10**Math.floor(Math.log10(target));
   const length = (target/order >= 5 ? 5 : target/order >= 2 ? 2 : 1)*order;
-  byId("scale").style.width = length*camera.scale+"px";
-  byId("scale").textContent = length >= 1000 ? length/1000+" km" : length+" m";
+  const scale = byId("scale");
+  const label = length >= 1000 ? length/1000+" km" : length+" m";
+  const width = Math.round(length*camera.scale)+"px";
+  if (scale.style.width!==width) scale.style.width = width;
+  if (scale.textContent!==label) scale.textContent = label;
+  if (mobileMotion) invalidate();
 }
 
 function segmentDistance(p,a,b) {
@@ -534,7 +777,7 @@ function linesFor(item) {
 function updateDetail() {
   const mobile = byId("mobile-trip");
   mobile.textContent = "";
-  if (state.busy && state.tracked!==null) {
+  if (state.busy && !state.pairs && state.tracked!==null) {
     byId("detail").textContent = "正在查詢所選站對…";
     return;
   }
@@ -549,7 +792,7 @@ function updateDetail() {
   const detail = byId("detail");
   if (!state.selected) { detail.textContent = title; return; }
   detail.replaceChildren(node("strong",title),document.createTextNode(body.join("\n")));
-  if (state.selected.edge) mobile.textContent = [byId("period").textContent,title,body[0]].join(" · ");
+  if (state.selected.edge) mobile.textContent = [title,body[0]].join(" · ");
 }
 
 function showTip(p,item) {
@@ -561,14 +804,11 @@ function showTip(p,item) {
   tip.style.top = clamp(p[1]+14,4,Math.max(4,camera.h-tip.offsetHeight-4))+"px";
 }
 
-function select(item,openPanel=false) {
+function select(item) {
   state.selected = item;
   state.tracked = item?.edge ? pairKey(item.edge.a,item.edge.b) : null;
   updateDetail();
   updateFilterChips();
-  if (openPanel && item && !item.edge && compactLayout.matches) {
-    togglePanel(true);
-  }
   invalidate();
 }
 
@@ -634,13 +874,6 @@ function updateFilterChips() {
     const a = stations[state.tracked>>>16].name, b = stations[state.tracked&65535].name;
     add("pair",a===b ? a+" 同站借還" : a+" → "+b,() => { select(null); applyThreshold(); });
   }
-  const min = profileThresholds[state.profile];
-  const defaultMin = periodThreshold();
-  if (min!==defaultMin) add("threshold","至少 "+fmt(min)+" 筆",() => setThreshold(defaultMin));
-  if (!byId("show-links").checked) add("links","站間連線已隱藏",() => {
-    byId("show-links").checked = true;
-    applyThreshold();
-  });
   for (const button of [...bar.children]) if (!active.has(button.dataset.filter)) button.remove();
   bar.hidden = !active.size;
   if (focus?.dataset.filter && !focus.isConnected) {
@@ -735,13 +968,28 @@ function updateFilter() {
   if (byId("heat").open) heatmap();
 }
 
-function periodThreshold() {
-  return (periods.get(controls.period.value)?.months.length ?? 1)===1 ? monthlyThreshold : aggregateThreshold;
-}
-
 function setThreshold(value) {
   controls.min.value = value;
   applyThreshold();
+}
+
+function updateMobileLayerToggle(showLinks,showLoops) {
+  const index = tripLayerModes.findIndex(mode => mode.links===showLinks && mode.loops===showLoops);
+  const current = tripLayerModes[index];
+  const nextIndex = (index+1)%tripLayerModes.length;
+  const next = tripLayerModes[nextIndex];
+  const button = byId("mobile-layer-toggle");
+  byId("mobile-layer-label").textContent = next.label;
+  button.dataset.next = nextIndex;
+  const status = current ? "目前模式為"+current.label : "兩種借還圖層皆已關閉";
+  button.setAttribute("aria-label",status+"，點按切換至"+next.label);
+}
+
+function announceMap(text) {
+  const message = byId("map-message");
+  clearTimeout(mapMessageTimer);
+  message.textContent = text;
+  if (text) mapMessageTimer = setTimeout(() => { message.textContent = ""; },4200);
 }
 
 function applyThreshold() {
@@ -750,6 +998,7 @@ function applyThreshold() {
   profileThresholds[state.profile] = min;
   const showLinks = byId("show-links").checked;
   const showLoops = byId("show-loops").checked;
+  updateMobileLayerToggle(showLinks,showLoops);
   const minimumLoopCount = state.loopClasses[0].minimum;
   const stationLinks = [], loops = [];
   let maxLink = 0;
@@ -764,6 +1013,7 @@ function applyThreshold() {
   if (showLinks) stationLinks.sort((a,b) => b.count-a.count);
   const shownLinks = showLinks ? stationLinks.slice(0,maxStationLinks).reverse() : [];
   loops.sort((a,b) => b.count-a.count);
+  state.visibleLinks = shownLinks;
   state.visible = [...shownLinks,...loops];
   byId("arc-legend").hidden = !showLinks;
   byId("loop-scale").hidden = !showLoops;
@@ -771,7 +1021,7 @@ function applyThreshold() {
     button.setAttribute("aria-pressed",Number(button.dataset.threshold)===min);
   }
   const next = flowPresets.find(value => value>min) ?? flowPresets[0];
-  byId("mobile-flow-value").textContent = fmt(min)+" 筆";
+  byId("mobile-flow-value").textContent = fmt(min);
   byId("mobile-flow").setAttribute("aria-label","每個借還方向至少 "+fmt(min)+" 筆，點一下改為 "+fmt(next)+" 筆");
   byId("mobile-flow").dataset.next = next;
   const held = state.selected?.edge;
@@ -802,7 +1052,15 @@ function applyThreshold() {
   invalidate();
 }
 
-function loadMonth(month,profile) {
+function decodeMonth(encoded) {
+  if (typeof Uint8Array.fromBase64==="function") return Uint8Array.fromBase64(encoded);
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i=0;i<binary.length;i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function loadMonth(month,profile,priority="auto") {
   const folder = profile ? "profiles" : "months";
   const storage = profile ? window.bikeProfiles : window.bikeMonths;
   const key = folder+"-"+month;
@@ -810,13 +1068,13 @@ function loadMonth(month,profile) {
     const pending = new Promise((resolve,reject) => {
       const script = node("script");
       script.src = key+".js";
+      script.fetchPriority = priority;
       script.onload = () => {
         try {
           const encoded = storage[month];
-          const binary = atob(encoded);
-          const bytes = Uint8Array.from(binary,char => char.charCodeAt(0));
+          const bytes = decodeMonth(encoded);
           if (bytes.length%8) throw new Error("Invalid data size");
-          resolve(new DataView(bytes.buffer));
+          resolve(new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength));
         } catch (error) {
           reject(error);
         } finally {
@@ -832,88 +1090,151 @@ function loadMonth(month,profile) {
   return pairsByMonth.get(key);
 }
 
-async function updatePeriod() {
-  const current = ++state.epoch;
-  const profile = state.profile;
-  const period = controls.period.value;
-  const {title,months} = periods.get(period);
-  if (byId("heat").open) byId("heat").close();
-  if (state.period!==period) {
-    const previous = profileThresholds[profile];
-    const hadPeriod = state.period!==null;
-    state.period = period;
-    state.loopClasses = monthlyLoopClasses.map(entry => ({...entry,minimum:entry.minimum*months.length}));
-    buildLoopLegend();
-    const threshold = periodThreshold();
-    for (const name of Object.keys(profileThresholds)) profileThresholds[name] = threshold;
-    controls.min.value = threshold;
-    const message = byId("threshold-message");
-    clearTimeout(thresholdMessageTimer);
-    message.textContent = hadPeriod && previous!==threshold ?
-      "連線門檻已調整為 "+fmt(threshold)+" 筆" : "";
-    if (message.textContent) thresholdMessageTimer = setTimeout(() => { message.textContent = ""; },4200);
-  }
-  byId("previous-month").disabled = !adjacentMonth(1);
-  byId("next-month").disabled = !adjacentMonth(-1);
-  const monthSlider = byId("mobile-month");
-  monthSlider.value = monthValues.indexOf(period);
-  monthSlider.setAttribute("aria-valuetext",title);
-  byId("mobile-month-label").textContent = period==="all" ? "全期" :
-    months.length===1 ? months[0].slice(2).replace("-","/") : months[0].slice(0,4)+" 年組";
-  state.busy = true;
-  state.pairs = null;
-  state.stationTotals = null;
-  state.filtered = [];
-  state.visible = [];
-  byId("total").textContent = "—";
-  byId("heat-open").disabled = true;
-  byId("period").textContent = title;
-  byId("summary").textContent = "載入票證統計…";
-  applyThreshold();
-  byId("map-status").textContent = "載入票證統計…";
-  byId("coverage").textContent = "";
-  updateDetail();
-  invalidate();
-  try {
-    const loaded = await Promise.all(months.map(month => loadMonth(month,profile!=="all")));
-    if (current !== state.epoch) return;
-    const combined = new Map();
-    const totals = {
-      rent:new Uint32Array(stations.length),back:new Uint32Array(stations.length),
-      peak:new Uint32Array(stations.length),
-    };
-    for (const records of loaded) {
-      for (let index=0; index<records.byteLength; index+=8) {
-        const key = records.getUint32(index,true);
-        const count = profile==="all" ? records.getUint32(index+4,true) :
-          records.getUint16(index+(profile==="weekday" ? 4 : 6),true);
-        if (count) {
-          combined.set(key,(combined.get(key)||0)+count);
-          totals.rent[key>>>16] += count;
-          totals.back[key&65535] += count;
-        }
+function prefetchAdjacentMonths(months,profile) {
+  if (!compactLayout.matches || navigator.connection?.saveData) return;
+  const before = monthValues[monthValues.indexOf(months[0])-1];
+  const after = monthValues[monthValues.indexOf(months.at(-1))+1];
+  monthPrefetchTimer = setTimeout(() => {
+    const neighbors = [before,after].filter(Boolean);
+    void Promise.allSettled(neighbors.map(month => loadMonth(month,profile!=="all","low")));
+  },220);
+}
+
+function syncMobilePeriod(period) {
+  const {months} = periods.get(period);
+  const slider = byId("mobile-month");
+  const month = months.at(-1);
+  slider.value = monthValues.indexOf(month);
+  slider.setAttribute("aria-valuetext",periods.get(month).title);
+  const first = months[0].replace("-","/");
+  byId("mobile-month-label").textContent = period==="all" ? "全期 "+months.length+" 個月" :
+    months.length===1 ? first : first+"–"+months.at(-1).replace("-","/");
+}
+
+async function combinePeriod(loaded,profile,epoch) {
+  const combined = new Map();
+  const totals = {
+    rent:new Uint32Array(stations.length),back:new Uint32Array(stations.length),
+    peak:new Uint32Array(stations.length),
+  };
+  const allTrips = profile==="all";
+  const singleMonth = loaded.length===1;
+  const countOffset = profile==="weekend" ? 6 : 4;
+  const yieldBetweenBatches = compactLayout.matches && !singleMonth;
+  let deadline = performance.now()+10;
+  for (const records of loaded) {
+    for (let index=0; index<records.byteLength; index+=8) {
+      if (yieldBetweenBatches && index%65536===0 && performance.now()>=deadline) {
+        // Give input and paint a chance to run during multi-month aggregation.
+        if (globalThis.scheduler?.yield) await scheduler.yield();
+        else await new Promise(resolve => setTimeout(resolve,0));
+        if (epoch!==state.epoch) return null;
+        deadline = performance.now()+10;
+      }
+      const key = records.getUint32(index,true);
+      const count = allTrips ? records.getUint32(index+4,true) : records.getUint16(index+countOffset,true);
+      if (!count) continue;
+      const a = key>>>16, b = key&65535;
+      // The monthly export contains one record per directed station pair.
+      combined.set(key,singleMonth ? count : (combined.get(key)||0)+count);
+      totals.rent[a] += count;
+      totals.back[b] += count;
+      if (singleMonth && a!==b) {
+        totals.peak[a] = Math.max(totals.peak[a],count);
+        totals.peak[b] = Math.max(totals.peak[b],count);
       }
     }
+  }
+  if (!singleMonth) {
     for (const [key,count] of combined) {
       const a = key>>>16, b = key&65535;
       if (a===b) continue;
       totals.peak[a] = Math.max(totals.peak[a],count);
       totals.peak[b] = Math.max(totals.peak[b],count);
     }
+  }
+  return {combined,totals};
+}
+
+function displayPeriod(period,title,months) {
+  if (state.period!==period) {
+    const hadPeriod = state.period!==null;
+    state.period = period;
+    if (!hadPeriod || state.loopClasses[0].minimum!==monthlyLoopClasses[0].minimum*months.length) {
+      state.loopClasses = monthlyLoopClasses.map(entry => ({...entry,minimum:entry.minimum*months.length}));
+      buildLoopLegend();
+    }
+    if (!hadPeriod || months.length>1) {
+      const threshold = hadPeriod ? aggregateThreshold : initialThreshold;
+      const previous = profileThresholds[state.profile];
+      for (const name of Object.keys(profileThresholds)) profileThresholds[name] = threshold;
+      controls.min.value = threshold;
+      if (hadPeriod && previous!==threshold) announceMap("連線門檻已調整為 "+fmt(threshold)+" 筆");
+    }
+  }
+  byId("period").textContent = title;
+}
+
+function syncPeriodNavigation() {
+  byId("previous-month").disabled = !adjacentMonth(1);
+  byId("next-month").disabled = !adjacentMonth(-1);
+  syncMobilePeriod(controls.period.value);
+}
+
+async function updatePeriod({fromSlider=false} = {}) {
+  clearTimeout(monthPrefetchTimer);
+  const current = ++state.epoch;
+  const profile = state.profile;
+  const period = controls.period.value;
+  const {title,months} = periods.get(period);
+  const keepMap = fromSlider && Boolean(state.pairs);
+  if (byId("heat").open) byId("heat").close();
+  syncPeriodNavigation();
+  state.busy = true;
+  const mapStatus = byId("map-status");
+  mapStatus.textContent = keepMap ? "正在更新至 "+title+"…" : "載入票證統計…";
+  if (!keepMap) {
+    displayPeriod(period,title,months);
+    state.pairs = null;
+    state.stationTotals = null;
+    state.filtered = [];
+    byId("total").textContent = "—";
+    byId("heat-open").disabled = true;
+    byId("summary").textContent = "載入票證統計…";
+    applyThreshold();
+    byId("coverage").textContent = "";
+    updateDetail();
+  }
+  try {
+    const loaded = await Promise.all(months.map(month => loadMonth(month,profile!=="all")));
+    if (current !== state.epoch) return;
+    const result = await combinePeriod(loaded,profile,current);
+    if (!result || current!==state.epoch) return;
+    if (keepMap) displayPeriod(period,title,months);
     state.busy = false;
-    state.pairs = combined;
-    state.stationTotals = totals;
+    state.pairs = result.combined;
+    state.stationTotals = result.totals;
     const sum = field => months.reduce((total,month) => total+(data.accounting[month][field] || 0),0);
     byId("coverage").textContent = profile!=="all" ? "本期間全臺南符合群像條件的可定位旅次共 "+fmt(sum(profile))+" 筆。" :
       "本期間 "+fmt(sum("rows"))+" 筆來源紀錄，其中 "+fmt(sum("mapped"))+
       " 筆可定位、"+fmt(sum("unmatched"))+" 筆站點代碼未能比對、"+fmt(sum("invalid"))+" 筆異常或未通過檢核。";
-    byId("map-status").textContent = rotationAnchor ? "旋轉視角中 · 點一下或按 Esc 結束" : "";
+    mapStatus.textContent = rotationAnchor ? "旋轉視角中 · 點一下或按 Esc 結束" : "";
+    if (sliderPointer===null) setSliderMoving(false);
     updateFilter();
+    prefetchAdjacentMonths(months,profile);
   } catch (error) {
     if (current !== state.epoch) return;
     state.busy = false;
+    if (sliderPointer===null) setSliderMoving(false);
+    if (keepMap) {
+      controls.period.value = state.period;
+      syncPeriodNavigation();
+      mapStatus.textContent = title+"載入失敗，地圖仍顯示上一個統計期間。";
+      console.error(error);
+      return;
+    }
     byId("summary").textContent = "票證資料讀取失敗，可重新選擇統計期間。";
-    byId("map-status").textContent = "站點地圖可用，票證資料暫時無法載入。";
+    mapStatus.textContent = "站點地圖可用，票證資料暫時無法載入。";
     if (state.selected?.edge) select(null);
     updateDetail();
     console.error(error);
@@ -1044,7 +1365,7 @@ function heatmap() {
   for (const b of columns) totalCell(footer,columnTotals.get(b));
   totalCell(footer,total).id = "matrix-total";
   byId("matrix-period").textContent = [
-    periods.get(controls.period.value).title,profileNames[state.profile],scopeNames[state.view],fmt(total)+" 筆",
+    periods.get(state.period).title,profileNames[state.profile],scopeNames[state.view],fmt(total)+" 筆",
   ].join(" · ");
   byId("matrix-description").textContent = districts ?
     "列為借車行政區，欄為還車行政區。點選數值可在地圖上篩選該區對。" :
@@ -1075,20 +1396,34 @@ function pointer(event) {
 
 function twoFinger(contacts) {
   const [a,b] = contacts.values();
-  return {mid:[(a[0]+b[0])/2,(a[1]+b[1])/2],span:Math.max(8,Math.hypot(b[0]-a[0],b[1]-a[1]))};
+  const dx = b[0]-a[0], dy = b[1]-a[1];
+  return {mid:[(a[0]+b[0])/2,(a[1]+b[1])/2],span:Math.hypot(dx,dy),angle:Math.atan2(dy,dx),firstY:a[1],secondY:b[1]};
+}
+
+function angleDelta(from,to) {
+  const delta = to-from;
+  return Math.atan2(Math.sin(delta),Math.cos(delta));
+}
+
+function touchPairIntent(initial,current) {
+  const radial = Math.abs(current.span-initial.span);
+  const turn = Math.abs(angleDelta(initial.angle,current.angle));
+  const tangential = Math.min(initial.span,current.span)*turn;
+  const riseA = current.firstY-initial.firstY, riseB = current.secondY-initial.secondY;
+  const vertical = Math.abs(current.mid[1]-initial.mid[1])>1.25*Math.abs(current.mid[0]-initial.mid[0]);
+  const parallel = riseA*riseB>0 && vertical ? 2*Math.min(Math.abs(riseA),Math.abs(riseB)) : 0;
+  return {
+    tilt: parallel>=16 && parallel>1.25*Math.max(radial,tangential),
+    zoom: radial>=Math.max(9,initial.span*.06),
+    rotate: turn>=.16 && tangential>=9,
+  };
 }
 
 function setInput(mode) {
+  if (mode==="mouse" && inputMode!=="mouse") stopMobileMotion();
   inputMode = mode;
   document.documentElement.dataset.mapInput = mode;
   canvas.setAttribute("aria-describedby",mode==="touch" ? "touch-help" : "camera-help");
-  if (mode==="mouse" && touchRotate) setTouchRotate(false);
-}
-
-function setTouchRotate(active) {
-  touchRotate = active;
-  byId("touch-rotate").setAttribute("aria-pressed",active);
-  byId("rotate-exit").hidden = !active;
 }
 
 function bindMapButton(id,action) {
@@ -1131,12 +1466,17 @@ function setRotationAnchor(point) {
 }
 
 function pickMap(point,touch) {
-  const found = hit(point,touch ? 11 : 7);
+  let found = hit(point,touch ? 11 : 7);
+  const edge = found?.edge;
+  if (edge && edge.a!==edge.b && state.tracked===pairKey(edge.a,edge.b)) {
+    const reverse = state.filtered.find(trip => trip.a===edge.b && trip.b===edge.a);
+    if (reverse) found = {edge:reverse};
+  }
   if (found?.route) {
     byId("cycle-route").value = found.route.name;
     changeRoute(found.route.name);
   }
-  select(found,true);
+  select(found);
   applyThreshold();
 }
 
@@ -1216,52 +1556,123 @@ function bindDesktopMap() {
 
 function bindTouchMap() {
   const contacts = new Map();
-  let start, moved;
+  let tapStart, gesture, pinch;
+  let pairFrame = 0;
+
+  function transformPair() {
+    pairFrame = 0;
+    if (!gesture || contacts.size!==2) return;
+    const current = twoFinger(contacts);
+    if (current.span<12) return;
+    const {initial,previous} = gesture;
+    if (initial.span<12) {
+      gesture.initial = gesture.previous = current;
+      return;
+    }
+    const intent = touchPairIntent(initial,current);
+    gesture.mode ||= intent.tilt ? "tilt" : (intent.zoom || intent.rotate) ? "transform" : null;
+    if (!gesture.mode) return;
+    setTouchMoving(true);
+    if (gesture.mode==="tilt") {
+      camera.pitch = clamp(camera.pitch-(current.mid[1]-previous.mid[1])*.008,0,desktopMaximumPitch);
+      invalidate();
+    } else {
+      const ratio = gesture.zooming ? current.span/previous.span : intent.zoom ? current.span/initial.span : 1;
+      const reference = gesture.rotating ? previous : initial;
+      const turn = (gesture.rotating || intent.rotate) ? angleDelta(current.angle,reference.angle) : 0;
+      gesture.zooming ||= intent.zoom;
+      gesture.rotating ||= intent.rotate;
+      if (ratio!==1 || turn) {
+        const scale = camera.scale;
+        reposition(initial.mid,() => {
+          camera.scale = clamp(scale*ratio,.003,.6);
+          camera.angle += turn;
+        });
+        const distance = Math.log(camera.scale/scale);
+        if (distance && !reducedMotion.matches) {
+          const time = performance.now();
+          const age = time-(pinch?.time ?? -Infinity);
+          const previousPinch = age<=145 ? pinch : null;
+          const speed = distance/(previousPinch ? Math.max(8,age) : 32);
+          const velocity = previousPinch && Math.sign(speed)===Math.sign(previousPinch.velocity) ?
+            previousPinch.velocity*.35+speed*.65 : speed;
+          pinch = {point:initial.mid,time,velocity};
+        }
+      }
+    }
+    gesture.previous = current;
+  }
+
+  function continuePinch() {
+    if (!pinch || reducedMotion.matches) return;
+    const now = performance.now();
+    const idle = now-pinch.time;
+    const velocity = pinch.velocity*Math.exp(-idle/pinchDecay);
+    if (idle>155 || Math.abs(velocity)<.00022) return;
+    const cap = .32/pinchDecay;
+    startMobileMotion({kind:"pinch",point:pinch.point,velocity:clamp(velocity,-cap,cap),start:now,elapsed:0});
+  }
+
   canvas.addEventListener("pointerdown",event => {
     if ((event.pointerType!=="touch" && event.pointerType!=="pen") || contacts.size>=2) return;
     lastCanvasTouch = performance.now();
     setInput("touch");
+    stopMobileMotion();
+    touchHasContacts = true;
     if (rotationAnchor) setRotationAnchor(null);
     cancelAnimationFrame(hover);
     showTip(null,null);
-    const p = pointer(event);
-    if (!contacts.size) { start = p; moved = false; }
-    else moved = true;
-    contacts.set(event.pointerId,p);
+    const point = pointer(event);
+    contacts.set(event.pointerId,point);
     canvas.setPointerCapture(event.pointerId);
+    pinch = null;
+    if (contacts.size===1) {
+      tapStart = point;
+    } else {
+      tapStart = null;
+      const pair = twoFinger(contacts);
+      gesture = {initial:pair,previous:pair,mode:null,zooming:false,rotating:false};
+    }
   });
   canvas.addEventListener("pointermove",event => {
     const last = contacts.get(event.pointerId);
     if (!last) return;
-    const p = pointer(event);
-    const before = contacts.size===2 ? twoFinger(contacts) : null;
-    contacts.set(event.pointerId,p);
-    if (before) {
-      const after = twoFinger(contacts);
-      reposition(before.mid,() => {
-        camera.scale = clamp(camera.scale*after.span/before.span,.003,.6);
-      },after.mid);
+    const point = pointer(event);
+    contacts.set(event.pointerId,point);
+    if (contacts.size===2) {
+      if (!pairFrame) pairFrame = requestAnimationFrame(transformPair);
       return;
     }
-    moved ||= Math.hypot(p[0]-start[0],p[1]-start[1])>5;
-    if (!moved) return;
-    if (touchRotate) {
-      camera.angle -= (p[0]-last[0])*.012;
-      invalidate();
-    } else reposition(last,() => {},p);
+    if (tapStart && Math.hypot(point[0]-tapStart[0],point[1]-tapStart[1])<6) return;
+    const anchor = tapStart || last;
+    tapStart = pinch = null;
+    setTouchMoving(true);
+    panMobile(anchor,point);
   });
   function endTouch(event) {
-    if (!contacts.delete(event.pointerId)) return;
+    if (!contacts.has(event.pointerId)) return;
+    if (pairFrame) {
+      cancelAnimationFrame(pairFrame);
+      transformPair();
+    }
+    contacts.delete(event.pointerId);
     lastCanvasTouch = performance.now();
-    if (contacts.size) return;
-    if (event.type==="pointerup" && !moved && !touchRotate) pickMap(pointer(event),true);
+    touchHasContacts = contacts.size>0;
+    const allowTap = event.type==="pointerup";
+    if (!allowTap) pinch = null;
+    if (!touchHasContacts) {
+      if (allowTap) continuePinch();
+      else stopMobileMotion();
+      if (!mobileMotion) setTouchMoving(false);
+      if (allowTap && tapStart) {
+        const point = pointer(event);
+        if (Math.hypot(point[0]-tapStart[0],point[1]-tapStart[1])<6) pickMap(point,true);
+      }
+      pinch = null;
+    }
+    tapStart = gesture = null;
   }
   for (const name of ["pointerup","pointercancel","lostpointercapture"]) canvas.addEventListener(name,endTouch);
-  bindMapButton("touch-rotate",() => setTouchRotate(!touchRotate));
-  bindMapButton("rotate-exit",() => {
-    setTouchRotate(false);
-    byId("touch-rotate").focus();
-  });
 }
 
 function togglePanel(open) {
@@ -1331,17 +1742,38 @@ function bindInputs() {
   window.addEventListener("hashchange",() => changeScope(scopeFromHash()));
   for (const button of byId("directions").children) {
     button.addEventListener("click",() => {
-      directions[state.view] = button.dataset.direction;
+      const direction = button.dataset.direction;
+      const scope = scopeNames[state.view];
+      directions[state.view] = direction;
       updateScopeNote();
       updateFilter();
+      const messages = {out:"從"+scope+"借車",in:"到"+scope+"還車",both:scope+"借還車"};
+      announceMap(messages[direction]);
     });
   }
-  bindMapButton("north",() => { setTouchRotate(false); camera.angle = 0; invalidate(); });
-  bindMapButton("top-view",() => { setTouchRotate(false); camera.angle = camera.pitch = 0; invalidate(); });
+  const resetNorth = () => { stopMobileMotion(); camera.angle = 0; invalidate(); };
+  bindMapButton("north",resetNorth);
+  bindMapButton("mobile-north",resetNorth);
+  bindMapButton("top-view",() => { camera.angle = camera.pitch = 0; invalidate(); });
   bindMapButton("tilt",() => { camera.pitch = camera.pitch>.2 ? 0 : inputMode==="mouse" ? desktopTilt : .92; invalidate(); });
-  bindMapButton("touch-view",() => { camera.pitch = camera.pitch>.2 ? 0 : .92; invalidate(); });
+  bindMapButton("mobile-top-view",() => {
+    stopMobileMotion();
+    if (camera.pitch>=.1) mobilePitch = camera.pitch;
+    camera.angle = camera.pitch = 0;
+    chooseView(state.view);
+  });
+  bindMapButton("mobile-tilt",() => {
+    stopMobileMotion();
+    if (camera.pitch>.01) {
+      if (camera.pitch>=.1) mobilePitch = camera.pitch;
+      camera.pitch = 0;
+    } else camera.pitch = mobilePitch;
+    invalidate();
+  });
   bindMapButton("zoom-in",() => zoom(1.35));
   bindMapButton("zoom-out",() => zoom(1/1.35));
+  bindMapButton("mobile-zoom-in",() => zoomMobile(1.25));
+  bindMapButton("mobile-zoom-out",() => zoomMobile(.8));
   bindMapButton("legend-toggle",() => {
     const button = byId("legend-toggle");
     const open = button.closest(".map-legend").classList.toggle("legend-open");
@@ -1393,10 +1825,28 @@ function bindInputs() {
   byId("previous-month").addEventListener("click",() => changeMonth(1));
   byId("next-month").addEventListener("click",() => changeMonth(-1));
   bindPeriodWheel();
-  byId("mobile-month").addEventListener("input",event => {
-    controls.period.value = monthValues[Number(event.target.value)];
-    updatePeriod();
+  const slider = byId("mobile-month");
+  const selectMobilePeriod = () => {
+    const period = monthValues[Number(slider.value)];
+    if (controls.period.value===period && (state.busy || state.pairs)) return;
+    if (sliderPointer!==null) setSliderMoving(true);
+    controls.period.value = period;
+    updatePeriod({fromSlider:true});
+  };
+  slider.addEventListener("pointerdown",event => {
+    sliderPointer = event.pointerId;
   });
+  const releaseSlider = event => {
+    if (event.pointerId!==sliderPointer) return;
+    sliderPointer = null;
+    if (!state.busy) setSliderMoving(false);
+  };
+  document.addEventListener("pointerup",releaseSlider,true);
+  document.addEventListener("pointercancel",releaseSlider,true);
+  slider.addEventListener("lostpointercapture",releaseSlider);
+  slider.addEventListener("input",selectMobilePeriod);
+  slider.addEventListener("change",selectMobilePeriod);
+  slider.addEventListener("click",selectMobilePeriod);
   const cycleRoute = byId("cycle-route");
   cycleRoute.addEventListener("wheel",event => {
     if (inputMode!=="mouse" || document.activeElement!==cycleRoute || event.ctrlKey || !event.deltaY) return;
@@ -1414,6 +1864,14 @@ function bindInputs() {
     byId("flow-presets").append(button);
   }
   bindMapButton("mobile-flow",() => setThreshold(byId("mobile-flow").dataset.next));
+  bindMapButton("mobile-layer-toggle",() => {
+    const mode = tripLayerModes[Number(byId("mobile-layer-toggle").dataset.next)];
+    byId("show-links").checked = mode.links;
+    byId("show-loops").checked = mode.loops;
+    applyThreshold();
+    announceMap(mode.label);
+  });
+  bindMapButton("mobile-clear",clearSelection);
   byId("lower-flow").addEventListener("click",event => {
     setThreshold(event.currentTarget.dataset.threshold);
     controls.min.focus();
@@ -1464,19 +1922,22 @@ function init() {
   const [lon0,lat0] = [120.22,23.0];
   const rail = [(120.21292-lon0)*111320*Math.cos(lat0*Math.PI/180),(22.99714-lat0)*111195];
   const siteRings = base.site.flat();
-  const siteLabel = centroidLabel(base.site);
+  const siteShape = pathsToCanvas(siteRings,true);
+  const siteCentre = centroidLabel(base.site);
+  const areaCentre = largestAreaCentre(base.site);
+  const siteLabel = areaCentre && ctx.isPointInPath(siteShape,...areaCentre,"evenodd") ? areaCentre : siteCentre;
   cityViews.rail = [...rail,6300];
-  cityViews.base = [...siteLabel,7600];
+  cityViews.base = [...siteCentre,baseViewSpan];
   geometry = {
     districts:pathsToCanvas(base.districts.flatMap(([,polygons]) => polygons.flat()),true),
     labels:base.districts.map(([name,polygons]) => [name,centroidLabel(polygons)]),
     roads:pathsToCanvas(base.roads),
     rail:pathsToCanvas(base.rail),
     hsrail:pathsToCanvas(base.hsrail),
-    site:pathsToCanvas(siteRings,true),
+    site:siteShape,
     siteLabel,
     osm:osm?.geometry ? Object.fromEntries(Object.entries(osm.geometry).map(([key,paths]) => [
-      key,osmPaths(paths,["water","parks","buildings"].includes(key)),
+      key,buildOsmLayer(paths,["water","parks","buildings"].includes(key)),
     ])) : null,
     routes:data.paths.map(([name,town,,paths]) => {
       const points = paths.flat();
@@ -1507,7 +1968,7 @@ function init() {
     }
   }
   const monthTitle = month => month.replace("-"," 年 ")+" 月";
-  const all = [...data.months];
+  const all = monthValues;
   const trailing = all.at(-1);
   const annual = node("optgroup");
   annual.label = "票證期間";
@@ -1519,7 +1980,6 @@ function init() {
     byId("archive-ranges").append(node("li",title+"（來源涵蓋 "+fmt(days)+" 天）"));
   }
   periods.set("all",{title:all[0]+" ～ "+trailing,months:all});
-  monthValues.push("all",...Array.from(annual.children,option => option.value),...all);
   byId("mobile-month").max = monthValues.length-1;
   annual.append(new Option("全部 "+all.length+" 個月","all"));
   const monthly = node("optgroup");
@@ -1530,12 +1990,12 @@ function init() {
     monthly.append(new Option(title,month));
   }
   controls.period.append(annual,monthly);
-  controls.period.value = trailing;
+  const initialPeriod = [...periods].find(([,period]) => period.title===initialArchiveTitle)?.[0];
+  controls.period.value = initialPeriod ?? trailing;
   byId("data-note").textContent = "臺南市 YouBike 站點 "+fmt(stations.length)+" 站（"+data.stationSnapshot+
     "）、臺南市自行車道 "+fmt(data.paths.length)+" 個路段、公共自行車電子票證資料（TO1A）3 份。";
   updateOptions();
   bindInputs();
-  if (inputMode==="mouse") camera.pitch = desktopTilt;
   new ResizeObserver(resize).observe(byId("stage"));
   resize();
   changeScope(scopeFromHash());
