@@ -34,12 +34,44 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
 .profile-switch,.matrix-switch{display:flex;gap:.3rem;flex-wrap:wrap;margin:.55rem 0}.profile-switch button{font-size:.875rem}.profile-note,.heat-note{font-size:.875rem;color:var(--muted);margin:.42rem 0}
 .map-tools #touch-rotate,.touch-help{display:none}html[data-map-input=touch] .map-tools #touch-rotate{display:block}html[data-map-input=touch] .touch-help{display:block}html[data-map-input=touch] .desktop-help,html[data-map-input=touch] .month-hint,html[data-map-input=mouse] .mobile-quick{display:none}
 .map-tools{grid-auto-rows:minmax(42px,auto)}.map-tools button,.scope-buttons button,.direction-buttons button,.profile-switch button{touch-action:manipulation}.map-tools #touch-rotate{font-size:.8rem}.map-tools #north{white-space:nowrap;font-size:.95rem}
-.district-filter{display:flex;gap:.45rem;align-items:center;flex-wrap:wrap;font-size:.875rem;color:var(--mint);margin:.5rem 0}.district-filter button{font-size:.8rem;padding:.25rem .4rem}
 .dialog-head form{flex:none}.dialog-head button{white-space:nowrap}.matrix thead th:first-child{left:0;z-index:3}
 .stage canvas.rotating{cursor:move}.arc-ramp{height:5px;margin:.3rem 0;border-radius:4px}.arc-ramp-labels{display:flex;justify-content:space-between;color:var(--muted)}
 @media(max-width:770px),(pointer:coarse) and (hover:none){.map-tools button{min-height:44px}.profile-switch button,.matrix-switch button{min-height:44px}.map-status{max-width:min(65%,310px)}}
 @media(max-width:600px){#heat[open]{display:flex;flex-direction:column;width:calc(100vw - 22px);max-height:calc(100dvh - 36px);padding:13px}.dialog-head,.matrix-switch,.heat-note,.heat-key{flex:none}.matrix-scroll{flex:1 1 auto;min-height:0;overscroll-behavior:contain}.dialog-head button{min-height:42px}.matrix th:first-child{max-width:108px;overflow-wrap:anywhere;white-space:normal}}
 @media(max-width:770px),(pointer:coarse) and (hover:none){.flow-presets button{min-height:44px}.mobile-quick #mobile-flow span{display:block;line-height:1.25}}
+.map-legend>.legend-toggle,.map-tools #touch-view,.rotate-exit{display:none}
+.filter-chips{position:absolute;top:108px;left:50%;transform:translateX(-50%);display:flex;gap:5px;max-width:calc(100% - 140px);width:max-content;overflow:auto;scrollbar-width:thin;padding:3px}
+.filter-chips button{font-size:.8rem;max-width:245px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#192b2a;color:var(--mint)}
+.map-feedback{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:grid;justify-items:center;gap:6px;max-width:calc(100% - 24px);width:max-content;text-align:center;z-index:1}
+.map-feedback>p,.map-feedback>button{background:#172727f5;border:1px solid #526e65;border-radius:8px;padding:.45rem .65rem;font-size:.875rem}
+.map-feedback>p:empty{display:none}
+.map-feedback>p{pointer-events:none}
+.period-controls{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px}
+.period-controls button:disabled{opacity:.42;cursor:default}
+.legend-toggle{margin:0 0 .35rem;padding:.3rem .65rem}
+.rotate-exit:not([hidden]){display:block;position:absolute;top:148px;left:50%;transform:translateX(-50%);z-index:2;background:#284741;color:var(--mint);font-size:.8rem;white-space:nowrap}
+.legend-ends{color:var(--muted);margin:.15rem 0;font-size:.75rem}
+@media(min-width:1180px) and (hover:hover){
+ body:has(#heat.heat-side[open]) .frame{grid-template-columns:minmax(0,1fr) clamp(510px,45vw,760px)}
+ body:has(#heat.heat-side[open]) .panel{visibility:hidden}
+ #heat.heat-side[open]{position:fixed;inset:0 0 0 auto;margin:0;width:clamp(510px,45vw,760px);height:100dvh;max-width:none;max-height:none;border-radius:0;display:flex;flex-direction:column;overflow:hidden}
+ #heat.heat-side .matrix-scroll{max-height:none;min-height:0;flex:1 1 auto}
+ .map-feedback{bottom:90px}
+}
+@media(max-width:770px),(pointer:coarse) and (hover:none){
+ .filter-chips{top:120px;max-width:calc(100% - 112px)}
+ .filter-chips button{min-height:36px;max-width:186px}
+ .stage:has(.filter-chips:not([hidden])) .mobile-trip{top:162px}
+ .rotate-exit:not([hidden]){top:204px}
+ .map-feedback{bottom:58px;max-width:calc(100% - 144px)}
+ .map-legend{background:transparent;border:0;padding:0;display:grid;justify-items:end}
+ .map-legend.legend-open{z-index:2}
+ .map-legend>.legend-toggle{display:block;order:1;min-height:40px;margin:0}
+ .map-legend:not(.legend-open) .legend-content{display:none}
+ .legend-content{border:1px solid var(--line);border-radius:8px;background:#131d1ff5;padding:.5rem .6rem;margin-bottom:.35rem;max-height:48dvh;overflow:auto}
+ html[data-map-input=touch] .map-tools :is(#top-view,#tilt,#zoom-in,#zoom-out){display:none}
+ html[data-map-input=touch] .map-tools #touch-view{display:block}
+}
 </style>
 </head>
 <body>
@@ -48,7 +80,7 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
   <canvas id="map" tabindex="0" aria-label="臺南 YouBike 借還流向地圖" aria-describedby="camera-help"></canvas>
   <nav class="map-nav" aria-label="旅次範圍與方向">
    <div class="scope-buttons">
-    <button type="button" data-view="base" aria-pressed="true">基地</button>
+    <button type="button" data-view="base" aria-pressed="true" title="計畫區界線內及界外 500 公尺">計畫區</button>
     <button type="button" data-view="city" aria-pressed="false">全臺南</button>
     <button type="button" data-view="rail" aria-pressed="false">臺南車站</button>
    </div>
@@ -58,31 +90,41 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
     <button type="button" data-direction="in" aria-pressed="false">還車</button>
    </div>
   </nav>
+  <div class="filter-chips" id="filter-chips" role="group" aria-label="目前套用的篩選" hidden></div>
   <div class="map-tools" role="group" aria-label="地圖方向和縮放">
    <button type="button" id="north" title="回正北，保留傾角" aria-label="回正北"><span id="north-arrow">↑</span> 北</button>
    <button type="button" id="top-view" title="正上方俯視" aria-label="正上方俯視">俯視</button>
    <button type="button" id="tilt" aria-pressed="false" aria-label="切換 3D 傾角">3D</button>
+   <button type="button" id="touch-view" aria-label="切換至 3D 視角">3D</button>
    <button type="button" id="touch-rotate" aria-pressed="false" aria-label="切換觸控旋轉模式">旋轉</button>
    <button type="button" id="zoom-in" aria-label="放大地圖">＋</button>
    <button type="button" id="zoom-out" aria-label="縮小地圖">−</button>
   </div>
   <p id="map-status" class="map-status" role="status">載入地圖資料…</p>
+  <button type="button" id="rotate-exit" class="rotate-exit" hidden>單指旋轉中 · 結束旋轉</button>
+  <div class="map-feedback">
+   <p id="threshold-message" role="status"></p>
+   <button type="button" id="map-flow-recovery" hidden></button>
+  </div>
   <p id="mobile-trip" class="mobile-trip" aria-live="polite"></p>
   <div class="mobile-quick" role="group" aria-label="快速篩選">
-   <button type="button" id="mobile-clear">清除<br>選取</button>
    <button type="button" id="mobile-flow"><span>至少</span><span id="mobile-flow-value">50 筆</span></button>
    <label class="mobile-month" for="mobile-month">月份<input id="mobile-month" type="range" min="0" max="0" step="1"><span id="mobile-month-label" aria-hidden="true"></span></label>
   </div>
   <div id="tip" class="tip" hidden></div>
   <div class="map-caption"><span id="scale" class="scale"></span><span id="osm-credit" hidden><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a></span></div>
   <div class="map-legend" aria-label="地圖圖例">
+   <button type="button" class="legend-toggle" id="legend-toggle" aria-expanded="false" aria-controls="legend-content">圖例</button>
+   <div class="legend-content" id="legend-content">
    <div id="arc-legend">
-    <div>弧線顏色｜距借車站的遠近</div>
-    <div class="arc-ramp" id="arc-ramp" aria-hidden="true"></div><div class="arc-ramp-labels"><span>近</span><span>遠</span></div>
+    <div>弧線方向｜從借車站向外漸變</div>
+    <div class="arc-ramp" id="arc-ramp" aria-hidden="true"></div><div class="arc-ramp-labels"><span>借車端</span><span>離借車站較遠</span></div>
+    <p class="legend-ends">弧線終點是還車站，短程可能只呈現藍綠色。</p>
     <div>弧線粗細｜旅次筆數</div>
    </div>
    <div class="legend-symbols"><span><i class="base-key"></i>計畫區範圍</span><span><i class="dot"></i>站點</span><span><i class="nearby-key"></i>範圍內站點</span><span><i class="dot anchor"></i>已選站點</span><span><i class="path-symbol"></i>自行車道</span></div>
    <div class="loop-scale" id="loop-scale" hidden><p>同站借還｜當期筆數對應半徑</p><div class="loop-scale-items" id="loop-scale-items"></div></div>
+   </div>
   </div>
  </div>
  <aside class="panel">
@@ -102,12 +144,15 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
     <p class="summary" id="summary" aria-live="polite"></p>
     <p class="scope-note" id="scope-note"></p>
     <button type="button" class="heat-open" id="heat-open" aria-haspopup="dialog" disabled>查看借還熱圖</button>
-    <div class="district-filter" id="district-filter" hidden><span id="district-selection"></span><button type="button" id="clear-district">清除行政區篩選</button></div>
    </header>
    <section aria-label="旅次篩選">
     <div class="detail" id="detail" aria-live="polite">點選站點、弧線或自行車道查看明細。</div>
-    <label class="field" for="month">統計期間<span class="month-hint" aria-hidden="true">滾輪切換月份</span></label>
-    <select id="month" title="滑鼠停在欄位上即可滾動切換月份。跨月期間可在下拉選單選取。"></select>
+    <label class="field" for="month">統計期間<span class="month-hint" id="month-hint">選取欄位後可用滾輪</span></label>
+    <div class="period-controls">
+     <button type="button" id="previous-month" aria-label="上一個月" title="上一個月">‹</button>
+     <select id="month" aria-describedby="month-hint"></select>
+     <button type="button" id="next-month" aria-label="下一個月" title="下一個月">›</button>
+    </div>
     <label class="field" for="cycle-route">定位自行車道</label>
     <select id="cycle-route"></select>
     <details id="cycle-stops" class="source" hidden><summary id="cycle-stops-title">自行車道附近站點</summary><p id="cycle-note" class="route-note"></p><ul id="cycle-stops-list" class="route-list"></ul></details>
@@ -117,7 +162,7 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
     <select id="rent"></select>
     <label class="field" for="return">還車站</label>
     <select id="return"></select>
-    <div class="row"><button type="button" id="clear">清除選取</button><button type="button" id="centre-view">臺南市區視圖</button></div>
+    <div class="row"><button type="button" id="centre-view">定位臺南市中心</button></div>
     <div class="flow-settings" role="group" aria-label="地圖連線門檻">
      <div class="flow-controls"><label for="min-flow">每個借還方向至少</label><input type="number" id="min-flow" aria-label="每個借還方向最少旅次筆數" aria-describedby="flow-direction-note flow-period-note" min="1" max="9999999" step="1" inputmode="numeric" value="50"><span>筆才畫</span></div>
      <p class="flow-note" id="flow-direction-note">門檻只套用在站間連線，A 借 B 還、B 借 A 還各算一條。</p>
@@ -143,14 +188,14 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
     </div>
     <details class="source"><summary>地圖操作</summary>
      <p id="camera-help" class="desktop-help">滑鼠拖曳平移、滾輪縮放。按住 Shift 或滑鼠右鍵再拖曳，可旋轉和調整傾角。觸控板兩指點按可進入旋轉模式，按 Esc 或再點一下結束。鍵盤可用方向鍵平移、加減號縮放。</p>
-     <p id="touch-help" class="touch-help">單指平移、雙指開合縮放。點「旋轉」後用單指左右拖曳，再點一次回到平移。用「3D」調整傾角，用「北」回正北。點按或滑動底部控制列可開合篩選。</p>
+     <p id="touch-help" class="touch-help">單指平移、雙指開合縮放。點「旋轉」後用單指左右拖曳，點「結束旋轉」回到平移。用「2D／3D」切換傾角，用「北」回正北。點按或滑動底部控制列可開合篩選。</p>
     </details>
    </section>
    <section class="source" aria-label="資料來源與統計口徑">
     <details><summary>資料來源與統計口徑</summary>
      <p id="data-note"></p><p id="coverage"></p>
      <p>票證依借車月份統計，採站點代碼精確比對。站點與自行車道為圖資快照。弧線表示借還站對，線寬隨旅次增加，弧線形狀為示意。</p>
-     <p>計畫區範圍沿用公車專案的計畫區圖層。計畫區與臺南車站各採 500 公尺周邊範圍。</p>
+     <p>計畫區以地圖上標示的界線向外納入 500 公尺；臺南車站以車站中心為準，涵蓋周邊 500 公尺。</p>
      <p>同站借還單月滿 50 筆才畫圓。跨月合計時，各級筆數門檻乘以所選期間的月數。圓心為站點，各級地面半徑見圖例。</p>
      <p>群像按借車日期分為週一至週五、週六至週日，採一般型 YouBike 2.0 的 06:00–23:59 旅次。星期分類依日曆，未另外套用假日與補班表。</p>
      <ul id="archive-ranges"></ul>
@@ -172,6 +217,6 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
 <script defer src="bike-data.js?v=week-profiles"></script>
 <script defer src="basemap.js?v=site-boundary"></script>
 <script defer src="osm-data.js"></script>
-<script defer src="map.js?v=github-flat-data"></script>
+<script defer src="map.js?v=map-controls-flat"></script>
 </body>
 </html>

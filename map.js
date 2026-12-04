@@ -32,7 +32,7 @@ const stations = data?.stations.map(([uid,name,p,district,address,capacity], id)
 )) || [];
 const camera = {x:0,y:0,scale:0,angle:0,pitch:0,w:0,h:0,pixel:1};
 const cityViews = {city:null,centre:[-2000,-1900,13600],base:null,rail:null};
-const scopeNames = {base:"基地",city:"全臺南",rail:"臺南車站"};
+const scopeNames = {base:"計畫區",city:"全臺南",rail:"臺南車站"};
 const scopeRadius = 500;
 const routeRadius = 100;
 const flowPresets = [10,30,50,150,500,1000];
@@ -52,8 +52,10 @@ const aggregateThreshold = 1000;
 const profileThresholds = {all:monthlyThreshold,weekday:monthlyThreshold,weekend:monthlyThreshold};
 const compactLayout = matchMedia("(max-width:770px),(pointer:coarse) and (hover:none)");
 const touchPrimary = matchMedia("(pointer:coarse) and (hover:none)");
+const heatSide = matchMedia("(min-width:1180px) and (hover:hover)");
 let inputMode = touchPrimary.matches ? "touch" : "mouse";
 let touchRotate = false;
+let thresholdMessageTimer;
 let geometry;
 let frame = 0;
 let hitPoints = [];
@@ -429,6 +431,12 @@ function draw() {
   }
   byId("north-arrow").style = "display:inline-block;transform:rotate("+(-camera.angle)+"rad)";
   byId("tilt").setAttribute("aria-pressed",camera.pitch>.2);
+  const touchView = byId("touch-view");
+  const viewLabel = camera.pitch>.2 ? "2D" : "3D";
+  if (touchView.textContent!==viewLabel) {
+    touchView.textContent = viewLabel;
+    touchView.setAttribute("aria-label","切換至 "+viewLabel+" 視角");
+  }
   const target = 85/camera.scale;
   const order = 10**Math.floor(Math.log10(target));
   const length = (target/order >= 5 ? 5 : target/order >= 2 ? 2 : 1)*order;
@@ -557,6 +565,7 @@ function select(item,openPanel=false) {
   state.selected = item;
   state.tracked = item?.edge ? pairKey(item.edge.a,item.edge.b) : null;
   updateDetail();
+  updateFilterChips();
   if (openPanel && item && !item.edge && compactLayout.matches) {
     togglePanel(true);
   }
@@ -575,6 +584,67 @@ function updateOptions() {
       s.name+(s.district ? " · "+s.district : ""),s.id
     )));
     control.value = previous ?? "";
+  }
+}
+
+function updateFilterChips() {
+  const bar = byId("filter-chips");
+  const active = new Set();
+  const focus = document.activeElement;
+  const add = (key, label, remove) => {
+    active.add(key);
+    let button = [...bar.children].find(child => child.dataset.filter===key);
+    if (!button) {
+      button = node("button");
+      button.type = "button";
+      button.dataset.filter = key;
+      bar.append(button);
+    }
+    if (button.title!==label) {
+      button.textContent = label+" ×";
+      button.title = label;
+      button.setAttribute("aria-label","移除篩選或選取：" + label);
+    }
+    button.onclick = remove;
+  };
+  if (state.profile!=="all") add("profile",state.profile==="weekday" ? "週間群像" : "週末群像",() => changeProfile("all"));
+  if (state.districtPair) add("district",state.districtPair.join(" → "),() => {
+    state.districtPair = null;
+    select(null);
+    updateFilter();
+  });
+  for (const [key,label,control] of [["rent","借車",controls.rent],["back","還車",controls.back]]) {
+    const station = stations[endpoint(control.value)];
+    if (station) add(key,label+" "+station.name,() => {
+      control.value = "";
+      control.dispatchEvent(new Event("change",{bubbles:true}));
+    });
+  }
+  const search = byId("station-search");
+  if (search.value.trim()) add("search","搜尋 "+search.value.trim(),() => {
+    search.value = "";
+    updateOptions();
+    updateFilterChips();
+  });
+  if (state.route) add("route",state.route,() => {
+    byId("cycle-route").value = "";
+    changeRoute("");
+  });
+  if (state.tracked!==null) {
+    const a = stations[state.tracked>>>16].name, b = stations[state.tracked&65535].name;
+    add("pair",a===b ? a+" 同站借還" : a+" → "+b,() => { select(null); applyThreshold(); });
+  }
+  const min = profileThresholds[state.profile];
+  const defaultMin = periodThreshold();
+  if (min!==defaultMin) add("threshold","至少 "+fmt(min)+" 筆",() => setThreshold(defaultMin));
+  if (!byId("show-links").checked) add("links","站間連線已隱藏",() => {
+    byId("show-links").checked = true;
+    applyThreshold();
+  });
+  for (const button of [...bar.children]) if (!active.has(button.dataset.filter)) button.remove();
+  bar.hidden = !active.size;
+  if (focus?.dataset.filter && !focus.isConnected) {
+    (bar.firstElementChild || document.querySelector("[data-view][aria-pressed=true]"))?.focus();
   }
 }
 
@@ -597,6 +667,7 @@ function changeRoute(name) {
   list.replaceChildren();
   if (!route) {
     if (state.selected?.route) select(null);
+    updateFilterChips();
     invalidate();
     return;
   }
@@ -628,7 +699,6 @@ function clearSelection() {
   controls.rent.value = controls.back.value = byId("station-search").value = "";
   byId("cycle-route").value = "";
   state.districtPair = null;
-  updateDistrictIndicator();
   changeRoute("");
   updateOptions();
   select(null);
@@ -662,6 +732,16 @@ function updateFilter() {
   }
   applyThreshold();
   updateDetail();
+  if (byId("heat").open) heatmap();
+}
+
+function periodThreshold() {
+  return (periods.get(controls.period.value)?.months.length ?? 1)===1 ? monthlyThreshold : aggregateThreshold;
+}
+
+function setThreshold(value) {
+  controls.min.value = value;
+  applyThreshold();
 }
 
 function applyThreshold() {
@@ -696,12 +776,15 @@ function applyThreshold() {
   byId("mobile-flow").dataset.next = next;
   const held = state.selected?.edge;
   const extra = showLinks && held && held.a!==held.b && !state.visible.includes(held);
-  const capped = showLinks && stationLinks.length>maxStationLinks;
+  const capped = stationLinks.length>maxStationLinks;
+  const messages = [];
+  if (!showLinks) messages.push("站間連線已隱藏。");
+  else if (capped) messages.push("為維持地圖流暢，依旅次數繪出前 "+fmt(maxStationLinks)+" 條。");
+  else if (!stationLinks.length) messages.push(maxLink ? "目前沒有站間連線達到門檻。" : "目前的篩選沒有站間旅次。");
+  if (extra) messages.push("另顯示你選取的站對。");
   const note = byId("flow-summary");
-  note.hidden = showLinks && !capped && !extra;
-  note.textContent = showLinks ?
-    (capped ? "依旅次筆數由多到少，繪出前 "+fmt(maxStationLinks)+" 條。" : "")+
-    (extra ? " 另顯示你選取的站對。" : "") : "站間連線已隱藏。";
+  note.hidden = !messages.length;
+  note.textContent = messages.join(" ");
   byId("flow-result").hidden = !state.pairs;
   byId("flow-eligible").textContent = fmt(stationLinks.length)+" 條";
   byId("flow-shown").textContent = fmt(shownLinks.length)+" 條";
@@ -711,6 +794,11 @@ function applyThreshold() {
   lower.hidden = !showLinks || !maxLink || maxLink>=min;
   lower.textContent = "改用 "+fmt(maxLink)+" 筆";
   lower.dataset.threshold = maxLink;
+  const recovery = byId("map-flow-recovery");
+  recovery.hidden = !state.pairs || lower.hidden || Boolean(extra);
+  recovery.textContent = "無站間連線 · 降至 "+fmt(maxLink)+" 筆";
+  recovery.dataset.threshold = maxLink;
+  updateFilterChips();
   invalidate();
 }
 
@@ -749,14 +837,24 @@ async function updatePeriod() {
   const profile = state.profile;
   const period = controls.period.value;
   const {title,months} = periods.get(period);
+  if (byId("heat").open) byId("heat").close();
   if (state.period!==period) {
+    const previous = profileThresholds[profile];
+    const hadPeriod = state.period!==null;
     state.period = period;
     state.loopClasses = monthlyLoopClasses.map(entry => ({...entry,minimum:entry.minimum*months.length}));
     buildLoopLegend();
-    const threshold = months.length===1 ? monthlyThreshold : aggregateThreshold;
+    const threshold = periodThreshold();
     for (const name of Object.keys(profileThresholds)) profileThresholds[name] = threshold;
     controls.min.value = threshold;
+    const message = byId("threshold-message");
+    clearTimeout(thresholdMessageTimer);
+    message.textContent = hadPeriod && previous!==threshold ?
+      "連線門檻已調整為 "+fmt(threshold)+" 筆" : "";
+    if (message.textContent) thresholdMessageTimer = setTimeout(() => { message.textContent = ""; },4200);
   }
+  byId("previous-month").disabled = !adjacentMonth(1);
+  byId("next-month").disabled = !adjacentMonth(-1);
   const monthSlider = byId("mobile-month");
   monthSlider.value = monthValues.indexOf(period);
   monthSlider.setAttribute("aria-valuetext",title);
@@ -809,7 +907,7 @@ async function updatePeriod() {
     byId("coverage").textContent = profile!=="all" ? "本期間全臺南符合群像條件的可定位旅次共 "+fmt(sum(profile))+" 筆。" :
       "本期間 "+fmt(sum("rows"))+" 筆來源紀錄，其中 "+fmt(sum("mapped"))+
       " 筆可定位、"+fmt(sum("unmatched"))+" 筆站點代碼未能比對、"+fmt(sum("invalid"))+" 筆異常或未通過檢核。";
-    byId("map-status").textContent = touchRotate ? "單指左右拖曳旋轉" : rotationAnchor ? "旋轉視角中 · 點一下或按 Esc 結束" : "";
+    byId("map-status").textContent = rotationAnchor ? "旋轉視角中 · 點一下或按 Esc 結束" : "";
     updateFilter();
   } catch (error) {
     if (current !== state.epoch) return;
@@ -828,7 +926,6 @@ function changeProfile(profile) {
   state.profile = profile;
   state.matrixMode = profile==="all" ? "station" : "district";
   state.districtPair = null;
-  updateDistrictIndicator();
   controls.min.value = profileThresholds[profile];
   for (const button of byId("profiles").children) {
     button.setAttribute("aria-pressed",button.dataset.profile===profile);
@@ -849,15 +946,9 @@ function focusPair(edge) {
 
 function districtOf(id) { return stations[id].district || "行政區未辨識"; }
 
-function updateDistrictIndicator() {
-  byId("district-filter").hidden = !state.districtPair;
-  byId("district-selection").textContent = state.districtPair?.join(" → ") || "";
-}
-
 function focusDistrictPair(a,b) {
   state.districtPair = [a,b];
   select(null);
-  updateDistrictIndicator();
   updateFilter();
   const ids = new Set(state.filtered.flatMap(edge => [edge.a,edge.b]));
   focusStations([...ids]);
@@ -865,7 +956,11 @@ function focusDistrictPair(a,b) {
 }
 
 function heatmap() {
-  if (!state.filtered.length) return;
+  const dialog = byId("heat");
+  if (!state.filtered.length) {
+    if (dialog.open) dialog.close();
+    return;
+  }
   const districts = state.matrixMode==="district";
   const group = districts ? districtOf : id => id;
   const limits = districts ? [1,100,1000,10000,50000] : heatLimits;
@@ -931,9 +1026,12 @@ function heatmap() {
       button.type = "button";
       button.setAttribute("aria-label",districts ? a+" 至 "+b+"，"+fmt(count)+" 筆旅次" : linesFor({edge:entry.edge}).join("，"));
       button.addEventListener("click",() => {
-        byId("heat").close();
-        if (districts) focusDistrictPair(a,b);
-        else focusPair(entry.edge);
+        const restoreFocus = document.activeElement===button;
+        if (!heatSide.matches) dialog.close();
+        if (districts) {
+          focusDistrictPair(a,b);
+          if (restoreFocus && dialog.open) dialog.querySelector(".matrix tbody button")?.focus();
+        } else focusPair(entry.edge);
       });
       td.append(button);
     }
@@ -949,8 +1047,8 @@ function heatmap() {
     periods.get(controls.period.value).title,profileNames[state.profile],scopeNames[state.view],fmt(total)+" 筆",
   ].join(" · ");
   byId("matrix-description").textContent = districts ?
-    "列為借車行政區，欄為還車行政區。點選數值可縮小到該區對，並查看各站點的流向。" :
-    "列為借車站，欄為還車站。各列出前 14 站，其餘合併。點選單一站對即可定位。";
+    "列為借車行政區，欄為還車行政區。點選數值可在地圖上篩選該區對。" :
+    "列為借車站，欄為還車站。各列出前 14 站，其餘合併。點選數值可在地圖上定位站對。";
   byId("matrix-description").textContent += " 熱圖包含低於繪圖門檻的旅次。";
   for (const button of byId("matrix-modes").children) {
     button.setAttribute("aria-pressed",button.dataset.matrix===state.matrixMode);
@@ -963,7 +1061,11 @@ function heatmap() {
     key.append(swatch,document.createTextNode(label));
     return key;
   }));
-  if (!byId("heat").open) byId("heat").showModal();
+  if (!dialog.open) {
+    dialog.classList.toggle("heat-side",heatSide.matches);
+    if (heatSide.matches) dialog.show();
+    else dialog.showModal();
+  }
 }
 
 function pointer(event) {
@@ -986,7 +1088,7 @@ function setInput(mode) {
 function setTouchRotate(active) {
   touchRotate = active;
   byId("touch-rotate").setAttribute("aria-pressed",active);
-  byId("map-status").textContent = active ? "單指左右拖曳旋轉" : state.busy ? "載入票證統計…" : "";
+  byId("rotate-exit").hidden = !active;
 }
 
 function bindMapButton(id,action) {
@@ -1156,6 +1258,10 @@ function bindTouchMap() {
   }
   for (const name of ["pointerup","pointercancel","lostpointercapture"]) canvas.addEventListener(name,endTouch);
   bindMapButton("touch-rotate",() => setTouchRotate(!touchRotate));
+  bindMapButton("rotate-exit",() => {
+    setTouchRotate(false);
+    byId("touch-rotate").focus();
+  });
 }
 
 function togglePanel(open) {
@@ -1164,11 +1270,25 @@ function togglePanel(open) {
   byId("panel-action").textContent = open ? "收合篩選" : "展開篩選";
 }
 
+function adjacentMonth(step) {
+  const current = calendarMonths.indexOf(controls.period.value);
+  if (current>=0) return calendarMonths[current+step];
+  const {months} = periods.get(controls.period.value);
+  return step>0 ? months[0] : months.at(-1);
+}
+
+function changeMonth(step) {
+  const next = adjacentMonth(step);
+  if (!next) return;
+  controls.period.value = next;
+  updatePeriod();
+}
+
 function bindPeriodWheel() {
   const threshold = 40;
   let accumulated = 0, lastWheel = -Infinity;
   controls.period.addEventListener("wheel",event => {
-    if (inputMode!=="mouse" || event.ctrlKey || !event.deltaY || calendarMonths.length<2) return;
+    if (document.activeElement!==controls.period || inputMode!=="mouse" || event.ctrlKey || !event.deltaY || calendarMonths.length<2) return;
     event.preventDefault();
     const step = Math.sign(event.deltaY);
     const now = performance.now();
@@ -1177,13 +1297,13 @@ function bindPeriodWheel() {
     accumulated += event.deltaMode===0 ? event.deltaY : step*threshold;
     if (Math.abs(accumulated)<threshold) return;
     accumulated = 0;
-    const current = calendarMonths.indexOf(controls.period.value);
-    const next = current<0 ? periods.get(controls.period.value).months.at(-1) :
-      calendarMonths[clamp(current+step,0,calendarMonths.length-1)];
-    if (!next || next===controls.period.value) return;
-    controls.period.value = next;
-    controls.period.dispatchEvent(new Event("change",{bubbles:true}));
+    if (calendarMonths.includes(controls.period.value)) changeMonth(step);
+    else {
+      controls.period.value = periods.get(controls.period.value).months.at(-1);
+      updatePeriod();
+    }
   },{passive:false});
+  controls.period.addEventListener("blur",() => { accumulated = 0; });
 }
 
 function bindInputs() {
@@ -1219,8 +1339,14 @@ function bindInputs() {
   bindMapButton("north",() => { setTouchRotate(false); camera.angle = 0; invalidate(); });
   bindMapButton("top-view",() => { setTouchRotate(false); camera.angle = camera.pitch = 0; invalidate(); });
   bindMapButton("tilt",() => { camera.pitch = camera.pitch>.2 ? 0 : inputMode==="mouse" ? desktopTilt : .92; invalidate(); });
+  bindMapButton("touch-view",() => { camera.pitch = camera.pitch>.2 ? 0 : .92; invalidate(); });
   bindMapButton("zoom-in",() => zoom(1.35));
   bindMapButton("zoom-out",() => zoom(1/1.35));
+  bindMapButton("legend-toggle",() => {
+    const button = byId("legend-toggle");
+    const open = button.closest(".map-legend").classList.toggle("legend-open");
+    button.setAttribute("aria-expanded",open);
+  });
   const panel = byId("panel-toggle");
   let panelStart = null, swipeTime = -Infinity;
   panel.addEventListener("click",event => {
@@ -1246,7 +1372,7 @@ function bindInputs() {
       panel.focus();
     }
   });
-  byId("station-search").addEventListener("input",updateOptions);
+  byId("station-search").addEventListener("input",() => { updateOptions(); updateFilterChips(); });
   for (const control of [controls.rent,controls.back]) {
     control.addEventListener("change",() => {
       const selected = endpoint(control.value);
@@ -1256,21 +1382,16 @@ function bindInputs() {
       updateFilter();
     });
   }
-  byId("clear").addEventListener("click",clearSelection);
   for (const button of byId("profiles").children) {
     button.addEventListener("click",() => changeProfile(button.dataset.profile));
   }
-  byId("clear-district").addEventListener("click",() => {
-    state.districtPair = null;
-    updateDistrictIndicator();
-    updateFilter();
-  });
-  byId("mobile-clear").addEventListener("click",clearSelection);
   byId("centre-view").addEventListener("click",() => {
     changeScope("city",true);
     chooseView("centre");
   });
   controls.period.addEventListener("change",updatePeriod);
+  byId("previous-month").addEventListener("click",() => changeMonth(1));
+  byId("next-month").addEventListener("click",() => changeMonth(-1));
   bindPeriodWheel();
   byId("mobile-month").addEventListener("input",event => {
     controls.period.value = monthValues[Number(event.target.value)];
@@ -1285,10 +1406,6 @@ function bindInputs() {
     cycleRoute.selectedIndex = next;
     cycleRoute.dispatchEvent(new Event("change"));
   },{passive:false});
-  function setThreshold(value) {
-    controls.min.value = value;
-    applyThreshold();
-  }
   for (const threshold of flowPresets) {
     const button = node("button",fmt(threshold)+" 筆");
     button.type = "button";
@@ -1301,12 +1418,21 @@ function bindInputs() {
     setThreshold(event.currentTarget.dataset.threshold);
     controls.min.focus();
   });
+  bindMapButton("map-flow-recovery",() => {
+    setThreshold(byId("map-flow-recovery").dataset.threshold);
+    canvas.focus();
+  });
   controls.min.addEventListener("input",applyThreshold);
   controls.min.addEventListener("change",() => {
     applyThreshold();
     controls.min.value = profileThresholds[state.profile];
   });
   byId("heat-open").addEventListener("click",heatmap);
+  const dialog = byId("heat");
+  heatSide.addEventListener("change",() => { if (dialog.open) dialog.close(); });
+  dialog.addEventListener("keydown",event => {
+    if (event.key==="Escape" && dialog.classList.contains("heat-side")) dialog.close();
+  });
   for (const button of byId("matrix-modes").children) {
     button.addEventListener("click",() => {
       state.matrixMode = button.dataset.matrix;
