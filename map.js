@@ -1288,7 +1288,7 @@ function bindPeriodWheel() {
   const threshold = 40;
   let accumulated = 0, lastWheel = -Infinity;
   controls.period.addEventListener("wheel",event => {
-    if (document.activeElement!==controls.period || inputMode!=="mouse" || event.ctrlKey || !event.deltaY || calendarMonths.length<2) return;
+    if (event.ctrlKey || !event.deltaY || calendarMonths.length<2) return;
     event.preventDefault();
     const step = Math.sign(event.deltaY);
     const now = performance.now();
@@ -1303,7 +1303,7 @@ function bindPeriodWheel() {
       updatePeriod();
     }
   },{passive:false});
-  controls.period.addEventListener("blur",() => { accumulated = 0; });
+  controls.period.addEventListener("pointerleave",() => { accumulated = 0; });
 }
 
 function bindInputs() {

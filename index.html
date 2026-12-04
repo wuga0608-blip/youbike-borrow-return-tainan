@@ -147,7 +147,7 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
    </header>
    <section aria-label="旅次篩選">
     <div class="detail" id="detail" aria-live="polite">點選站點、弧線或自行車道查看明細。</div>
-    <label class="field" for="month">統計期間<span class="month-hint" id="month-hint">選取欄位後可用滾輪</span></label>
+    <label class="field" for="month">統計期間<span class="month-hint" id="month-hint">滑鼠停在清單上可用滾輪</span></label>
     <div class="period-controls">
      <button type="button" id="previous-month" aria-label="上一個月" title="上一個月">‹</button>
      <select id="month" aria-describedby="month-hint"></select>
@@ -217,6 +217,6 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
 <script defer src="bike-data.js?v=week-profiles"></script>
 <script defer src="basemap.js?v=site-boundary"></script>
 <script defer src="osm-data.js"></script>
-<script defer src="map.js?v=map-controls-flat"></script>
+<script defer src="map.js?v=month-wheel-flat"></script>
 </body>
 </html>
