@@ -717,7 +717,7 @@ function applyThreshold() {
 function loadMonth(month,profile) {
   const folder = profile ? "profiles" : "months";
   const storage = profile ? window.bikeProfiles : window.bikeMonths;
-  const key = folder+"/"+month;
+  const key = folder+"-"+month;
   if (!pairsByMonth.has(key)) {
     const pending = new Promise((resolve,reject) => {
       const script = node("script");
