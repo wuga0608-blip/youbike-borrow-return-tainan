@@ -153,6 +153,35 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
  #heat .matrix td button{min-height:40px}
  #heat .heat-note{font-size:12px;line-height:1.4}
 }
+
+#setup{width:min(470px,94vw);max-height:92dvh;overflow:auto;padding:20px}
+#setup[open]{display:block}
+#setup [hidden]{display:none!important}
+#kinds{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#setup button,#compare button,#compare-start button{min-height:42px;font-size:14px}
+#kinds button[aria-pressed=true]{border-color:#89dfc2;color:#aaf3df;background:#21443c}
+#launch,#versus,#pin{background:#a2edd5;color:#102e28;font-weight:700;width:100%}
+#launch span{float:right} #compare-start{margin-top:10px} #compare-start .memo{font-size:13px;margin:6px 0}
+#resume{width:100%;border-color:#91e6c9}
+#compare-start p,#saved,#guide,#compare-note{margin:8px 0 12px}
+#preset label{display:block;margin:10px 0 4px;font-size:14px}
+#setup select{width:100%;min-height:42px}
+#shared{color:#a4e5d4;margin:12px 0}
+#headline{font-size:clamp(17px,2vw,23px);color:#a5efd6;font-weight:bold;margin-top:12px}
+#setup .condition{border-left:3px solid #85d5be;background:#203337;border-radius:6px;margin:8px 0;padding:10px 12px;line-height:1.55;font-size:14px;white-space:pre-line}
+#setup .condition+.condition{border-color:#90bcf5}
+#setup button:disabled,#launch:disabled{opacity:.55}
+#compare .duo p{font-size:14px;white-space:pre-line;min-height:0;margin-bottom:6px}
+#change{line-height:1.65;margin:10px 0}
+#diff summary{cursor:pointer;padding:10px 0;color:#a6efd4}
+#compare .duo>div{min-width:0}
+#compare canvas{height:auto}
+@media(max-width:770px){
+ #setup,#compare{padding:14px}
+ #compare .tools button{padding:6px 9px}
+ #compare .dialog-head{position:sticky;top:-14px;z-index:4;background:var(--panel);padding:6px 0}
+ #compare .duo canvas{max-height:none}
+}
 </style>
 </head>
 <body>
@@ -225,8 +254,8 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
     <h1>臺南 YouBike 借還流向</h1>
     <div class="profile-switch" id="profiles" role="group" aria-label="旅次群像">
      <button type="button" data-profile="all" aria-pressed="true">全部旅次</button>
-     <button type="button" data-profile="weekday" aria-pressed="false">週間群像</button>
-     <button type="button" data-profile="weekend" aria-pressed="false">週末群像</button>
+     <button type="button" data-profile="weekday" aria-pressed="false">週間</button>
+     <button type="button" data-profile="weekend" aria-pressed="false">週末</button>
     </div>
     <p class="profile-note" id="profile-note" hidden></p>
     <p class="period" id="period"></p>
@@ -240,7 +269,13 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
 <button type="button" class="heat-open" id="heat-open" aria-haspopup="dialog" disabled>起訖矩陣 OD</button>
    </header>
    <nav class="tabs" aria-label="分析面板"><button data-page="overview" aria-pressed="true">總覽</button><button data-page="filters">篩選</button><button data-page="analysis">分析</button><button data-page="quality">口徑</button></nav>
-<div id="overview"><div class="tools"><button id="pin">記錄 A</button><button id="versus" disabled>與目前比較</button></div><p class="memo" id="saved">記錄一組條件，再切換期間、群像或方向。</p><div id="ranking"></div></div>
+<div id="overview">
+ <div id="compare-start">
+  <button id="launch" disabled>比較兩組旅次 <span aria-hidden="true">→</span></button>
+  <p class="memo">可比較週間與週末、不同期間，或自訂兩組條件。</p>
+  <button id="resume" hidden>繼續自訂比較</button>
+ </div>
+ <div id="ranking"></div></div>
 <section id="analysis" hidden><div id="stats" class="memo"></div><div id="station-info"></div><button id="trend">查看 36 個月趨勢</button><label class="memo"><input type="checkbox" id="stable"> 僅計兩端站點每月皆有紀錄的旅次</label><div id="series" class="memo"></div></section>
    <section hidden id="filters" aria-label="旅次篩選">
     <div class="detail" id="detail" aria-live="polite">點選站點、弧線或自行車道查看明細。</div>
@@ -305,8 +340,29 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
   </div>
  </aside>
 </main>
-<dialog id="compare"><div class="dialog-head"><h2>同尺度比較</h2><form method="dialog"><button>關閉</button></form></div>
-<div class="tools"><button id="less">縮小</button><button id="more">放大</button><button id="delta">差值圖</button></div>
+<dialog id="setup" aria-labelledby="setup-name">
+ <div class="dialog-head"><h2 id="setup-name">想比較什麼？</h2><form method="dialog"><button>關閉</button></form></div>
+ <div id="kinds" class="tools">
+  <button data-kind="week">週間與週末</button><button data-kind="period">不同期間</button>
+  <button data-kind="direction">借車與還車</button><button data-kind="custom">自訂兩組條件</button>
+ </div>
+ <div id="shared" class="memo"></div>
+ <div id="preset">
+  <label for="first-period">基準期間</label><select id="first-period"></select>
+  <label for="next-period">比較期間</label><select id="next-period"></select>
+  <div id="preview-pair"></div>
+ </div>
+ <div id="manual" hidden>
+  <p id="guide" class="memo"></p>
+  <div id="manual-pair"></div>
+  <div class="tools"><button id="pin">將目前條件設為基準</button><button id="edit">調整篩選</button><button id="reset">清除基準</button></div>
+ </div>
+ <p id="saved" class="memo" role="status"></p>
+ <button id="versus">查看比較結果</button>
+</dialog>
+<dialog id="compare" aria-labelledby="comparison-title"><div class="dialog-head"><h2 id="comparison-title">每日平均旅次比較</h2><form method="dialog"><button>關閉</button></form></div>
+<div id="headline"></div><div id="compare-note" class="memo"></div>
+<div class="tools"><button id="revise">修改比較條件</button><button id="less">縮小</button><button id="more">放大</button><button id="delta">查看增減分布</button></div>
 <div class="duo"><div><p id="cap-a"></p><canvas id="left"></canvas></div><div><p id="cap-b"></p><canvas id="right"></canvas></div></div><p id="change"></p><div id="diff"></div></dialog>
 <dialog id="heat" aria-labelledby="heat-title">
  <div class="dialog-head"><div><h2 id="heat-title">旅次起訖矩陣 OD</h2><p class="muted" id="matrix-period"></p></div><form method="dialog"><button type="submit" autofocus>關閉矩陣</button></form></div>
@@ -322,6 +378,6 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
 <script defer src="bike-data.js?v=week-profiles"></script>
 <script defer src="basemap.js?v=site-boundary"></script>
 <script defer src="osm-data.js"></script>
-<script defer src="map.js?v=od-research-1"></script>
+<script defer src="map.js?v=guided-compare-2"></script>
 </body>
 </html>

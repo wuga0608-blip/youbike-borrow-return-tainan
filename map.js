@@ -1053,15 +1053,11 @@ function clearSelection() {
   updateFilter();
 }
 
-function updateFilter() {
-  if (!state.pairs) return;
-  const a = endpoint(controls.rent.value), b = endpoint(controls.back.value);
-  const zone = scopeStations.get(state.view);
-  const direction = directions[state.view];
-  const districtPair = state.districtPair;
+function filterTrips(pairs,{view,rent:a,back:b,direction,district:districtPair}){
+  const zone=scopeStations.get(view);
   const filtered = [];
   let total = 0, same = 0;
-  for (const [key,count] of state.pairs) {
+  for (const [key,count] of pairs) {
     const from = key >>> 16, to = key & 65535;
     if ((a !== null && from !== a) || (b !== null && to !== b)) continue;
     if (zone && !((direction!=="in" && zone.has(from)) || (direction!=="out" && zone.has(to)))) continue;
@@ -1070,6 +1066,11 @@ function updateFilter() {
     total += count;
     if (from === to) same += count;
   }
+  return {filtered,total,same};
+}
+function updateFilter() {
+  if(!state.pairs)return;
+  const {filtered,total,same}=filterTrips(state.pairs,selection());
   state.filtered = filtered;
   researchSummary(total,same);
   byId("total").textContent = fmt(total);
@@ -2151,6 +2152,10 @@ function switchPage(page){
     byId(button.dataset.page).hidden=!active;
   }
   if(page==="analysis")ensureDistances();
+  const resume=byId("resume");
+  if(page==="overview")byId("compare-start").append(resume);
+  else document.querySelector(".tabs").after(resume);
+  resume.textContent="繼續比較 · 核對兩組條件";
   byId("existing").hidden=page!=="filters";
   document.querySelector(".panel").scrollTop=0;
   byId("panel-content").scrollTop=0;
@@ -2205,8 +2210,8 @@ function showCoverage(links,extra,show,cutoff){
   byId("mobile-flow-value").textContent=rule==="fixed"?controls.min.value:"切換";
   const box=byId("brief");
   box.replaceChildren();
-  for(const id of ["pin","trend"]) byId(id).disabled=!state.pairs;
-  byId("versus").disabled=!state.pairs||!reference;
+  for(const id of ["launch","resume","trend"]) byId(id).disabled=!state.pairs;
+
   if(!state.pairs){
     trendRun++;
     byId("context").textContent="等待資料…";
@@ -2243,13 +2248,17 @@ function calendarDays(months,profile){
   }
   return days;
 }
-function researchSummary(total,same){
-  const {months,title}=periods.get(state.period);
+function dayBasis(period,profile){
+  const {months,title}=periods.get(period);
   const archive=data.archives.find(([,start,end])=>title===start+" ～ "+end);
-  const covered=archive?.[3] || (state.period==="all"?data.archives.reduce((s,row)=>s+row[3],0):0);
-  const exact=state.profile==="all" && covered;
-  state.days=exact||calendarDays(months,state.profile);
-  state.basis=exact?"涵蓋日":"日曆日（估）";
+  const covered=archive?.[3] || (period==="all"?data.archives.reduce((s,row)=>s+row[3],0):0);
+  const exact=profile==="all" && covered;
+  return {days:exact||calendarDays(months,profile),basis:exact?"涵蓋日":"日曆日（估）",months,covered};
+}
+function researchSummary(total,same){
+  const {days,basis,months,covered}=dayBasis(state.period,state.profile);
+  state.days=days;
+  state.basis=basis;
   state.total=total;state.cross=total-same;
   const sum=k=>months.reduce((s,m)=>s+data.accounting[m][k],0);
   byId("audit").textContent=[
@@ -2416,16 +2425,123 @@ async function trend(){
 
 // Keep a fixed baseline independent of subsequent filters.
 let reference;
+const directionText={in:"在區內還車",out:"從區內借車",both:"借或還在區內"};
+function selection(){
+  return {view:state.view,period:state.period,profile:state.profile,direction:directions[state.view],
+    rent:endpoint(controls.rent.value),back:endpoint(controls.back.value),district:state.districtPair?.slice()};
+}
+function describe(q){
+  return [scopeNames[q.view],directionText[q.direction],profileNames[q.profile],periods.get(q.period).title,
+    q.rent!==null?"借自"+stations[q.rent].name:"",q.back!==null?"還至"+stations[q.back].name:"",
+    q.district?.join(" → ")].filter(Boolean).join(" · ");
+}
 function snapshot(){
-  const caption=[scopeNames[state.view],{in:"還車",out:"借車",both:"借還"}[directions[state.view]],profileNames[state.profile],
-    periods.get(state.period).title,stations[controls.rent.value]?.name,stations[controls.back.value]?.name,state.districtPair?.join("→")].filter(Boolean).join(" · ");
-  return {caption,days:state.days,basis:state.basis,edges:state.filtered,total:state.total};
+  const query=selection();
+  return {query,caption:describe(query),days:state.days,basis:state.basis,edges:state.filtered,total:state.total};
+}
+async function comparisonData(q){
+  if(JSON.stringify(q)===JSON.stringify(selection()))return snapshot();
+  const {months}=periods.get(q.period);
+  const loaded=await Promise.all(months.map(m=>loadMonth(m,q.profile!=="all")));
+  const result=await combinePeriod(loaded,q.profile,state.epoch);
+  if(!result)throw Error("period changed");
+  const {filtered:edges,total}=filterTrips(result.combined,q);
+  const {days,basis}=dayBasis(q.period,q.profile);
+  return {query:q,caption:describe(q),days,basis,edges,total};
 }
 function bindComparison(){
+  byId("heat-open").before(byId("compare-start"));
+  const setup=byId("setup"),run=byId("versus"),hint=byId("saved");
+  const first=byId("first-period"),next=byId("next-period"),resume=byId("resume");
+  for(const select of [first,next]){
+    for(const option of controls.period.children)select.append(option.cloneNode(true));
+    select.onchange=preview;
+  }
+  let kind="week",revision=0;
+  const buttons=[...byId("kinds").children];
+  function selections(){
+    const a=selection(),b=selection();
+    if(kind==="week"){a.profile="weekday";b.profile="weekend";}
+    if(kind==="direction"){a.direction="out";b.direction="in";}
+    if(kind==="period"){a.period=first.value;b.period=next.value;}
+    if(kind==="custom")return [reference?.query,b];
+    return [a,b];
+  }
+  function names(a,b){
+    if(kind==="week")return ["週間","週末"];
+    if(kind==="direction")return ["區內借車","區內還車"];
+    if(kind==="period")return [a,b].map(q=>periods.get(q.period).title.replaceAll(" ",""));
+    return ["基準組","比較組"];
+  }
+  function preview(){
+    revision++;
+    const custom=kind==="custom", period=kind==="period";
+    const [a,b]=selections(),same=JSON.stringify(a)===JSON.stringify(b);
+    for(const btn of buttons)btn.setAttribute("aria-pressed",btn.dataset.kind===kind);
+    byId("manual").hidden=!custom;
+    byId("preset").hidden=custom;
+    for(const input of [first,next])input.hidden=input.previousElementSibling.hidden=!period;
+    byId("shared").textContent=custom?"":kind==="week"?"同一期間、同一範圍，按日平均比較。":period?"選兩段期間，其他篩選維持不變。":"比較從區內借走與騎入區內歸還的旅次。";
+    const box=byId(custom?"manual-pair":"preview-pair");
+    box.replaceChildren();
+    const labels=names(a,b);
+    if(a)box.append(node("div",labels[0]+"　｜　基準\n"+describe(a)));
+    box.append(node("div",(!a?"目前條件\n":labels[1]+"　｜　比較\n")+describe(b)));
+    for(const row of box.children)row.className="condition";
+    byId("guide").textContent=!reference?"先把目前的篩選條件設為基準。":same?
+      "基準已保留。按「調整篩選」改月份或站點，再按「繼續比較」。":"請核對兩組條件。結果會顯示比較組比基準組多或少幾筆。";
+    byId("pin").hidden=!!reference;
+    byId("edit").hidden=byId("reset").hidden=!reference;
+    run.hidden=!a;
+    run.disabled=!a||same;
+    hint.textContent=same?(period?"兩段期間相同，請更換其中一段。":"只改底圖、視角或線條門檻，統計條件仍然相同。"):
+      kind==="week"?"兩組均限一般型 2.0，依借車日分組，時段為 06:00–23:59。比較不會改動主地圖。":
+      custom&&!a?"例如先選臺南車站，再與計畫區比較。基準只保留到本頁關閉或重新整理。":"比較採用全部符合篩選的旅次，不受地圖顯示門檻影響。";
+  }
+  function openSetup(reset){
+    if(!state.pairs||state.busy)return;
+    if(reset){
+      kind=reference?"custom":"week";
+      next.value=state.period;
+      const months=periods.get(state.period).months;
+      const start=data.months.indexOf(months[0]);
+      const previous=[...periods].find(([,p])=>p.months.length===months.length&&p.months.at(-1)===data.months[start-1]);
+      first.value=previous?.[0]??(state.period===data.months[0]?state.period:"period-0");
+      if(first.value===next.value)next.value=months.length===1?data.months[1]:"period-1";
+    }
+    buttons[2].hidden=state.view==="city";
+    if(kind==="direction"&&state.view==="city")kind="week";
+    preview();setup.showModal();setup.scrollTop=0;
+  }
+  setup.onclose=()=>{revision++;};
+  buttons.forEach(btn=>btn.onclick=()=>{kind=btn.dataset.kind;preview();});
+  byId("launch").onclick=()=>openSetup(true);
+  resume.onclick=()=>{kind="custom";openSetup(false);};
   byId("pin").onclick=()=>{
-    reference=snapshot();
-    byId("saved").textContent="A ｜ "+reference.caption+"。切換條件後按「與目前比較」。";
-    byId("versus").disabled=false;
+    reference=snapshot();resume.hidden=false;preview();byId("edit").focus();
+  };
+  byId("edit").onclick=()=>{
+    setup.close();switchPage("filters");
+    resume.scrollIntoView({block:"nearest"});
+  };
+  byId("reset").onclick=()=>{reference=null;resume.hidden=true;preview();};
+  byId("revise").onclick=()=>{dialog.close();openSetup(false);};
+  run.onclick=async()=>{
+    const generation=++revision;
+    const [a,b]=selections();
+    run.disabled=true;
+    hint.textContent="正在整理兩組旅次…";
+    try{
+      const left=kind==="custom"?reference:await comparisonData(a);
+      if(generation!==revision||!setup.open)return;
+      const right=await comparisonData(b);
+      if(generation!==revision||!setup.open)return;
+      if(!left.total&&!right.total){hint.textContent="兩組都沒有符合的旅次，請調整期間或站點。";return;}
+      setup.close();
+      showResults(left,right);
+    }catch{
+      if(generation===revision){hint.textContent="月資料未能完整載入，請再試一次。";run.disabled=false;}
+    }
   };
   const l=byId("left"),r=byId("right"), dialog=byId("compare");
   let pair,diff,delta,view;
@@ -2468,15 +2584,16 @@ function bindComparison(){
   byId("more").onclick=()=>{view.scale*=1.4;redraw();};
   byId("less").onclick=()=>{view.scale/=1.4;redraw();};
   byId("delta").onclick=()=>{
-    delta=!delta;byId("delta").textContent=delta?"還原 B":"差值圖";
-    byId("cap-b").textContent=delta?"B − A ｜ 橘增、藍減 · 日均差值":pair[1].label;
+    delta=!delta;byId("delta").textContent=delta?"回到兩組地圖":"查看增減分布";
+    byId("cap-b").textContent=delta?"比較組減去基準組 · 每日平均差值\n橘色代表增加，藍色代表減少。顯示變化最大的 50 條流向。":pair[1].label;
     redraw();
   };
-  byId("versus").onclick=()=>{
-    pair=[reference,snapshot()];delta=false;byId("delta").textContent="差值圖";
+  function showResults(baseline,current){
+    pair=[baseline,current];delta=false;byId("delta").textContent="查看增減分布";
+    const labels=names(baseline.query,current.query);
     const changes=new Map();
     pair.forEach((p,i)=>{
-      p.label=(i?"B":"A")+" ｜ "+p.caption+" ｜ "+fmt(p.total)+" 筆 ／ "+p.days+" "+p.basis+" · 日均 "+decimal(p.total/p.days);
+      p.label=labels[i]+"　每日 "+decimal(p.total/p.days)+" 筆\n"+p.caption+"\n"+fmt(p.total)+" 筆 ÷ "+p.days+" "+p.basis;
       byId(i?"cap-b":"cap-a").textContent=p.label;
       p.top=[];
       for(const {a,b,count} of p.edges){
@@ -2489,12 +2606,22 @@ function bindComparison(){
     });
     diff=[...changes.values()].filter(e=>Math.abs(e.avg)>1e-10).sort((a,b)=>Math.abs(b.avg)-Math.abs(a.avg));
     const [a,b]=pair, change=b.total/b.days-a.total/a.days;
-    byId("change").textContent="日均總量差 "+decimal(change)+" 筆（"+pct(change,a.total/a.days)+"）。兩圖取跨站日均前 50 條，拖曳同步平移。下列按日均差絕對值排序。請留意範圍、方向、車種與時段差異。";
+    const relative=a.total?"（"+pct(Math.abs(change),a.total/a.days)+"）":"";
+    const amount=Math.abs(change)<.005?"不到 0.005":decimal(Math.abs(change));
+    byId("headline").textContent=Math.abs(change)<1e-10?"兩組每日平均旅次相同":
+      labels[1]+"日均比"+labels[0]+(change>0?"多 ":"少 ")+amount+" 筆"+relative;
+    const warnings=[];
+    if(a.query.view!==b.query.view)warnings.push("兩組涵蓋的範圍與站數不同。");
+    if((a.query.profile==="all")!==(b.query.profile==="all"))warnings.push("兩組車種或時段不同。");
+    if(!a.total||!b.total)warnings.push("有一組查無符合的紀錄，不代表沒有需求。");
+    if(a.basis.includes("估")||b.basis.includes("估"))warnings.push("日均按日曆估算，未扣缺漏日。");
+    byId("compare-note").textContent=warnings.join("")+" 總量含同站借還。兩圖各畫日均前 50 條跨站流向，可同步拖曳。";
+    byId("change").textContent=diff.length?"每日變化最大的跨站流向（正值增加，負值減少）":"兩組沒有跨站流量差異。";
     byId("diff").replaceChildren();
-    for(const e of diff.slice(0,10))rank(byId("diff"),stations[e.a].name+" → "+stations[e.b].name,e.avg.toFixed(3),Math.abs(e.avg/diff[0].avg));
+    for(const e of diff.slice(0,10))rank(byId("diff"),stations[e.a].name+" → "+stations[e.b].name,(e.avg>0?"+":"")+e.avg.toFixed(3),Math.abs(e.avg/diff[0].avg));
     view={x:camera.x,y:camera.y,scale:camera.scale*Math.min(540/camera.w,340/camera.h)};
     const matrix=node("details");
-    matrix.append(node("summary","行政區起訖差值矩陣 · B − A（日均，含同站）"));
+    matrix.append(node("summary","展開行政區增減表（比較組減基準組，含同站）"));
     const cells=new Map(),origins=new Set(),destinations=new Set();
     pair.forEach((p,i)=>{
       for(const e of p.edges){
@@ -2517,7 +2644,7 @@ function bindComparison(){
       }
     }
     scroll.append(table);matrix.append(scroll);byId("diff").prepend(matrix);
-    dialog.showModal();redraw();
+    dialog.showModal();dialog.scrollTop=0;redraw();
   };
 }
 
