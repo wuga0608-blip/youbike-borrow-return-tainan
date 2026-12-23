@@ -182,6 +182,66 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
  #compare .dialog-head{position:sticky;top:-14px;z-index:4;background:var(--panel);padding:6px 0}
  #compare .duo canvas{max-height:none}
 }
+
+#panel-content{padding:16px 18px 24px}
+#panel-content .tabs{display:grid;grid-template-columns:1fr 1fr 1fr 1.45fr;gap:3px;margin:6px 0 8px;padding:7px 0;border-bottom:1px solid var(--line)}
+.tabs button,.picks button{border-color:transparent;background:transparent;color:#b5cbc8;font-weight:600}
+#panel-content .tabs button[aria-pressed=true],.picks button[aria-pressed=true]{background:#284943;color:#aff7dd}
+#panel-content:not([data-current=overview]) header{display:none}
+#panel-content:not([data-current=overview]) #context{display:block;font-size:13px;color:#a8cdc2}
+#panel-content section{margin:10px 0;padding-top:6px}
+#panel-content h2{margin:14px 0 6px;color:var(--mint)}
+#profiles{margin:0 0 10px}
+#edit-period,.metric,.cover-line{display:flex;justify-content:space-between;align-items:center;gap:6px}
+#edit-period{width:100%;padding:7px 9px;font-size:14px;text-align:left}
+#edit-period span:last-child{white-space:nowrap;color:var(--mint)}
+.metric{margin:8px 0 2px}.metric .total{font-size:1.75rem}
+#brief{border:1px solid #32504c;padding:9px 12px;background:#192e2d;font-variant-numeric:tabular-nums;font-size:13px;margin:4px 0}
+#brief .cover-line{margin:5px 0;font-size:14px}
+#brief meter{display:block;appearance:none;width:100%;height:6px;border:0;background:#3c5452;border-radius:6px;overflow:hidden;margin-bottom:6px}
+#brief meter::-webkit-meter-bar{border:0;background:#3c5452;height:6px}
+#brief meter::-webkit-meter-optimum-value{background:#73dbbb}
+#scope-info{font-size:13px;color:var(--muted);margin:7px 0}
+.display-pair,.primary-tools,.picks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+.display-pair label{font-size:13px;color:var(--muted)}
+.display-pair select{margin-top:3px;font-size:15px}
+.primary-tools button,#launch,#trend,#net-toggle{font-size:15px;min-height:42px;margin:0}
+#trend,#net-toggle{width:100%;margin:8px 0;color:#acf2d9}
+#net-toggle[aria-pressed=true]{background:#285149}
+#history label{display:block;margin:9px 0}
+.picks{background:#0d191a;padding:4px;border-radius:9px;gap:3px}
+.picks button{padding:7px 1px;font-size:14px}
+#analysis .picks{grid-template-columns:repeat(3,1fr)}
+#detail{font-size:13px;color:#bcdbd2}
+#ranking h3{margin-top:6px;font-weight:500;color:var(--muted);font-size:13px}
+.rank span{overflow-wrap:anywhere}
+#ranking .rank{font-size:14px;border:1px solid transparent}
+#ranking button:hover{border-color:var(--mint)}
+#panel-content [data-list]{counter-reset:place}
+#ranking .rank::before{counter-increment:place;content:counter(place,decimal-leading-zero);font-size:12px;color:#bfddd6}
+#ranking .rank span{flex:1}
+#filters .flow-settings{margin:12px 0}
+#filters .flow-stats{font-size:13px}
+#quality .memo{margin:10px 0}
+#quality h3{color:var(--mint)}
+#widths{line-height:1.8}
+#widths b{display:inline-block;font-weight:400;margin-right:6px}
+.paper .map-caption{color:#223841;background:#ffffffe6;text-shadow:none;padding:5px 8px;border-radius:6px}
+.paper .scale{border-color:#223841;color:#223841}
+.paper .dot{background:#495968}
+.paper .dot.origin{background:#166dcc}
+.paper .dot.anchor{background:#ad3c00}
+.paper .nearby-key{background:#007865}
+.balance-map .legend-symbols{display:none}
+#balance-key{max-width:190px}
+#profiles{display:grid;grid-template-columns:1.2fr 1fr 1fr}
+#panel-content button:disabled{opacity:.55}
+@media(max-width:770px){
+#panel-content{padding:2px 14px 24px}
+#panel-content h1{display:none}
+#panel-content .tabs{margin-top:0}
+.picks button{min-height:40px}
+}
 </style>
 </head>
 <body>
@@ -217,7 +277,7 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
   <div class="mobile-quick" role="group" aria-label="快速篩選">
    <button type="button" id="mobile-layer-toggle" aria-label="目前顯示站間連線，點按切換至同站借還"><span id="mobile-layer-label">同站借還</span></button>
    <button type="button" id="mobile-clear" aria-label="清除選取">清除<br>選取</button>
-   <button type="button" id="mobile-flow"><span id="mobile-flow-value">150</span><small>筆</small></button>
+   <button type="button" id="mobile-flow"><span id="mobile-flow-value">150</span><small id="mobile-flow-unit">筆</small></button>
   </div>
   <div class="mobile-camera" role="group" aria-label="月份、視角與縮放">
    <label class="mobile-month" for="mobile-month">月份<input id="mobile-month" type="range" min="0" max="0" step="1"></label>
@@ -235,6 +295,7 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
   <div class="map-legend" aria-label="地圖圖例">
    <button type="button" class="legend-toggle" id="legend-toggle" aria-expanded="false" aria-controls="legend-content">圖例</button>
    <div class="legend-content" id="legend-content">
+   <div id="balance-key" hidden></div>
    <div id="arc-legend">
     <div>弧線方向｜從借車站向外漸變</div>
     <div class="arc-ramp" id="arc-ramp" aria-hidden="true"></div><div class="arc-ramp-labels"><span>借車端</span><span>離借車站較遠</span></div>
@@ -247,36 +308,40 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
   </div>
  </div>
  <aside class="panel">
-  <button type="button" class="mobile-toggle" id="panel-toggle" aria-expanded="false" aria-controls="panel-content"><span>臺南 YouBike 借還流向</span><span id="panel-action">展開篩選</span></button>
-  <div class="panel-content" id="panel-content" data-current="overview"><div class="memo" id="context"></div>
-   <header>
-    <p class="kicker">公共自行車｜站間起訖</p>
-    <h1>臺南 YouBike 借還流向</h1>
+  <button type="button" class="mobile-toggle" id="panel-toggle" aria-expanded="false" aria-controls="panel-content"><span>臺南 YouBike 借還流向</span><span id="panel-action">展開面板</span></button>
+<div class="panel-content" id="panel-content" data-current="overview">
+<h1>臺南 YouBike 借還流向</h1>
+   <nav class="tabs" aria-label="分析面板"><button data-page="overview" aria-pressed="true">總覽</button><button data-page="filters">篩選</button><button data-page="analysis">分析</button><button data-page="quality">資料口徑</button></nav>
+<div class="memo" id="context"></div>
+<header>
     <div class="profile-switch" id="profiles" role="group" aria-label="旅次群像">
      <button type="button" data-profile="all" aria-pressed="true">全部旅次</button>
      <button type="button" data-profile="weekday" aria-pressed="false">週間</button>
      <button type="button" data-profile="weekend" aria-pressed="false">週末</button>
     </div>
     <p class="profile-note" id="profile-note" hidden></p>
-    <p class="period" id="period"></p>
-    <p class="total"><strong id="total">—</strong> <span>筆借還旅次</span></p>
-    <p class="summary" id="summary" aria-live="polite"></p>
-    <p class="scope-note" id="scope-note"></p>
-    <button id="daily" aria-pressed="false">切換日均</button><div id="brief" role="status"></div>
-<div class="tools">
-<select id="theme" aria-label="底圖"><option value="dark">深色底圖</option><option value="paper">淺色製圖</option><option value="mono">黑白報告</option></select>
-<select id="design" aria-label="流向樣式"><option value="arrow">方向箭頭</option><option value="classic">漸層展示</option><option value="motion">動態光點</option><option value="net">借還失衡</option></select></div>
-<button type="button" class="heat-open" id="heat-open" aria-haspopup="dialog" disabled>起訖矩陣 OD</button>
-   </header>
-   <nav class="tabs" aria-label="分析面板"><button data-page="overview" aria-pressed="true">總覽</button><button data-page="filters">篩選</button><button data-page="analysis">分析</button><button data-page="quality">口徑</button></nav>
+<button id="edit-period" title="前往期間與站點篩選"><span id="period"></span><span>變更 ›</span></button>
+<div class="metric">    <p class="total"><strong id="total">—</strong> <span>筆借還旅次</span></p><button id="daily" aria-pressed="false">切換日均</button></div>
+<div id="brief" role="status"></div>
+<details id="scope-info"><summary>統計範圍與站對數</summary>    <p class="summary" id="summary" aria-live="polite"></p>
+    <p class="scope-note" id="scope-note"></p></details>
+<div class="display-pair">
+<label>底圖<select id="theme" aria-label="底圖"><option value="dark">深色底圖</option><option value="paper" selected>淺色製圖</option><option value="mono">黑白報告</option></select></label>
+<label>流向樣式<select id="design" aria-label="流向樣式"><option value="arrow">方向箭頭</option><option value="classic">漸層展示</option><option value="motion">動態光點</option><option value="net">借還失衡</option></select></label></div>
+<div class="primary-tools"><button type="button" class="heat-open" id="heat-open" aria-haspopup="dialog" disabled>起訖矩陣</button>
+  <button id="launch" disabled>比較旅次 <span aria-hidden="true">→</span></button></div>
+</header>
 <div id="overview">
- <div id="compare-start">
-  <button id="launch" disabled>比較兩組旅次 <span aria-hidden="true">→</span></button>
-  <p class="memo">可比較週間與週末、不同期間，或自訂兩組條件。</p>
+<div id="compare-start">
   <button id="resume" hidden>繼續自訂比較</button>
  </div>
- <div id="ranking"></div></div>
-<section id="analysis" hidden><div id="stats" class="memo"></div><div id="station-info"></div><button id="trend">查看 36 個月趨勢</button><label class="memo"><input type="checkbox" id="stable"> 僅計兩端站點每月皆有紀錄的旅次</label><div id="series" class="memo"></div></section>
+<div class="picks"><button data-rank="flows" aria-pressed="true">熱門路線</button><button data-rank="stations" aria-pressed="false">熱門站點</button></div>
+<div id="ranking"></div></div>
+<section id="analysis" hidden>
+<div class="picks"><button data-study="balance" aria-pressed="true">借還失衡</button><button data-study="stats" aria-pressed="false">距離分布</button><button data-study="history" aria-pressed="false">月趨勢</button></div>
+<div id="balance"><button id="net-toggle" aria-pressed="false">在地圖顯示失衡</button><div class="memo">正值表示還車較多，負值表示借車較多。建議選「借還」並清除站點篩選再看失衡。</div><div id="station-info"></div></div>
+<div id="stats" class="memo" hidden></div>
+<div id="history" hidden><p class="memo">選取地圖上的站點可查看單站趨勢，未選站時使用目前篩選範圍。</p><button id="trend">查看 36 個月趨勢</button><label class="memo"><input type="checkbox" id="stable"> 僅計兩端站點每月皆有紀錄的旅次</label><div id="series" class="memo"></div></div></section>
    <section hidden id="filters" aria-label="旅次篩選">
     <div class="detail" id="detail" aria-live="polite">點選站點、弧線或自行車道查看明細。</div>
     <label class="field" for="month">統計期間<span class="month-hint" id="month-hint">滑鼠停在清單上可用滾輪</span></label>
@@ -285,16 +350,6 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
      <select id="month" aria-describedby="month-hint"></select>
      <button type="button" id="next-month" aria-label="下一個月" title="下一個月">›</button>
     </div>
-    <label class="field" for="cycle-route">定位自行車道</label>
-    <select id="cycle-route"></select>
-    <details id="cycle-stops" class="source" hidden><summary id="cycle-stops-title">自行車道附近站點</summary><p id="cycle-note" class="route-note"></p><ul id="cycle-stops-list" class="route-list"></ul></details>
-    <label class="field" for="station-search">搜尋借還站點</label>
-    <input type="search" id="station-search" placeholder="站名、地址或站點代碼" aria-controls="rent return">
-    <label class="field" for="rent">借車站</label>
-    <select id="rent"></select>
-    <label class="field" for="return">還車站</label>
-    <select id="return"></select>
-    <div class="row"><button type="button" id="centre-view">定位臺南市中心</button></div>
     <div class="flow-settings" role="group" aria-label="地圖連線門檻">
      <label class="field" for="rule">站間連線顯示方式</label>
 <select id="rule"><option value="fixed">固定筆數</option><option value="day">日均門檻</option><option value="10">前 10 條</option><option value="30">前 30 條</option><option value="50">前 50 條</option><option value="100">前 100 條</option><option value="p50">涵蓋 50% 旅次</option><option value="p70">涵蓋 70% 旅次</option><option value="p90">涵蓋 90% 旅次</option></select>
@@ -313,8 +368,19 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
      </div>
      <button type="button" class="helper-button" id="lower-flow" hidden></button>
     </div>
+<h2>站點與自行車道</h2>
+    <label class="field" for="station-search">搜尋借還站點</label>
+    <input type="search" id="station-search" placeholder="站名、地址或站點代碼" aria-controls="rent return">
+    <label class="field" for="rent">借車站</label>
+    <select id="rent"></select>
+    <label class="field" for="return">還車站</label>
+    <select id="return"></select>
+    <div class="row"><button type="button" id="centre-view">定位臺南市中心</button></div>
+    <label class="field" for="cycle-route">定位自行車道</label>
+    <select id="cycle-route"></select>
+    <details id="cycle-stops" class="source" hidden><summary id="cycle-stops-title">自行車道附近站點</summary><p id="cycle-note" class="route-note"></p><ul id="cycle-stops-list" class="route-list"></ul></details>
    </section>
-   <section hidden id="existing" aria-label="圖層">
+   <section hidden id="existing" aria-label="圖層"><h2>地圖圖層</h2>
     <div class="checks">
      <label><input type="checkbox" id="show-links" checked>顯示站間連線</label>
      <label><input type="checkbox" id="paths" checked>顯示自行車道</label>
@@ -327,7 +393,7 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
      <p>站對有雙向旅次時，再點一次已選連線即可切換借還方向。</p>
     </details>
    </section>
-   <section hidden id="quality" class="source" aria-label="資料來源與統計口徑"><div id="audit" class="memo"></div>
+   <section hidden id="quality" class="source" aria-label="資料來源與統計口徑"><h3>資料品質與限制</h3><div id="audit" class="memo"></div>
     <details><summary>資料來源與統計口徑</summary>
      <p id="data-note"></p><p id="coverage"></p>
      <p>票證依借車月份統計，採站點代碼精確比對。站點與自行車道為圖資快照。弧線表示借還站對，線寬隨旅次增加，弧線形狀為示意。</p>
@@ -370,7 +436,7 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
   <button type="button" data-matrix="district" aria-pressed="false">行政區起訖</button>
   <button type="button" data-matrix="station" aria-pressed="true">站點起訖</button>
  </div>
- <div class="tools"><select id="unit" aria-label="矩陣單位"><option value="count">旅次量</option><option value="row">占起點比例</option><option value="col">占終點比例</option></select><select aria-label="色階" id="bins"><option value="fixed">固定級距</option><option value="quant">分位數</option><option value="log">對數</option></select><button id="order" aria-pressed="false">依量排序</button><button id="exclude" aria-pressed="false">排除同站</button><button id="csv">CSV</button></div>
+ <div class="tools"><select id="unit" aria-label="矩陣單位"><option value="count">旅次量</option><option value="row">占起點比例</option><option value="col">占終點比例</option></select><select aria-label="色階" id="bins"><option value="fixed">固定級距</option><option value="quant">分位數</option><option value="log">對數</option></select><button id="order" aria-pressed="false">依量排序</button><button id="exclude" aria-pressed="false">排除同站</button><button id="csv">下載 CSV</button></div>
 <p class="heat-note" id="matrix-description"></p>
  <div class="matrix-scroll" id="matrix-scroll" tabindex="0" aria-label="可捲動的借還站矩陣"></div>
  <div class="heat-key" id="heat-key" aria-label="旅次筆數圖例"></div>
@@ -378,6 +444,6 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
 <script defer src="bike-data.js?v=week-profiles"></script>
 <script defer src="basemap.js?v=site-boundary"></script>
 <script defer src="osm-data.js"></script>
-<script defer src="map.js?v=guided-compare-2"></script>
+<script defer src="map.js?v=research-overview-1"></script>
 </body>
 </html>

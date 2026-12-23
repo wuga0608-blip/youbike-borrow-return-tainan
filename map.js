@@ -731,7 +731,7 @@ function draw(time=performance.now()) {
     const radius = balance?.volume ? 2+Math.sqrt(balance.volume/state.maxVolume)*14 : active ? 5 : scoped ? 3 : camera.scale>.04 ? 2.7 : 1.7;
     ctx.fillStyle = station.id===origin ? "#3ebbf8" : active ? "#f9d277" : scoped ? "#182528" : "#b9e8df";
     ctx.beginPath();
-    if(paper) ctx.fillStyle=active?"#ad3c00":scoped?"#007865":"#495968";
+    if(paper) ctx.fillStyle=station.id===origin?"#166dcc":active?"#ad3c00":scoped?"#007865":"#495968";
     if(balance?.volume) {
       ctx.fillStyle=balance.net>0?"#ef5947":"#267eea";
       ctx.globalAlpha=.45+.55*Math.abs(balance.net/balance.volume);
@@ -1819,7 +1819,7 @@ function bindTouchMap() {
 function togglePanel(open) {
   byId("frame").classList.toggle("panel-open",open);
   byId("panel-toggle").setAttribute("aria-expanded",open);
-  byId("panel-action").textContent = open ? "收合篩選" : "展開篩選";
+  byId("panel-action").textContent = open ? "收合面板" : "展開面板";
 }
 
 function adjacentMonth(step) {
@@ -2004,7 +2004,10 @@ function bindInputs() {
     button.addEventListener("click",() => setThreshold(threshold));
     byId("flow-presets").append(button);
   }
-  bindMapButton("mobile-flow",() => setThreshold(byId("mobile-flow").dataset.next));
+  bindMapButton("mobile-flow",() => {
+    if(byId("rule").value==="fixed")setThreshold(byId("mobile-flow").dataset.next);
+    else {togglePanel(true);switchPage("filters");}
+  });
   bindMapButton("mobile-layer-toggle",() => {
     const mode = tripLayerModes[Number(byId("mobile-layer-toggle").dataset.next)];
     byId("show-links").checked = mode.links;
@@ -2151,7 +2154,7 @@ function switchPage(page){
     button.setAttribute("aria-pressed",active);
     byId(button.dataset.page).hidden=!active;
   }
-  if(page==="analysis")ensureDistances();
+  if(page==="analysis" && !byId("stats").hidden)ensureDistances();
   const resume=byId("resume");
   if(page==="overview")byId("compare-start").append(resume);
   else document.querySelector(".tabs").after(resume);
@@ -2160,7 +2163,26 @@ function switchPage(page){
   document.querySelector(".panel").scrollTop=0;
   byId("panel-content").scrollTop=0;
 }
+function pickSection(key,value){
+  for(const b of document.querySelectorAll("[data-"+key+"]")){
+    const active=b.dataset[key]===value;
+    b.setAttribute("aria-pressed",String(active));
+    const target=key==="rank"?document.querySelector('[data-list="'+b.dataset.rank+'"]'):byId(b.dataset.study);
+    if(target)target.hidden=!active;
+  }
+  if(key==="study" && value==="stats")ensureDistances();
+}
+let previousStyle="arrow";
 function bindResearch(){
+  byId("edit-period").onclick=()=>{switchPage("filters");controls.period.focus({preventScroll:true});};
+  for(const b of document.querySelectorAll("[data-study]"))b.onclick=()=>pickSection("study",b.dataset.study);
+  for(const b of document.querySelectorAll("[data-rank]"))b.onclick=()=>pickSection("rank",b.dataset.rank);
+  byId("net-toggle").onclick=()=>{
+    const style=byId("design");
+    if(style.value==="net")style.value=previousStyle;
+    else {previousStyle=style.value;style.value="net";}
+    applyThreshold();
+  };
   byId("stable").onchange=trend;
   byId("daily").onclick=()=>{
     const b=byId("daily");
@@ -2168,7 +2190,7 @@ function bindResearch(){
     b.textContent=b.ariaPressed==="true"?"切換總量":"切換日均";
     if(state.pairs) applyThreshold();
   };
-  byId("heat-open").after(byId("detail"));
+  byId("compare-start").before(byId("detail"));
   for(const b of pageButtons) b.onclick=()=>switchPage(b.dataset.page);
   for(const id of ["theme","design","rule","day-min"]) byId(id).onchange=()=>applyThreshold();
   for(const id of ["bins","unit"]) byId(id).onchange=heatmap;
@@ -2191,23 +2213,37 @@ function bindResearch(){
   for(const n of [1,100,500,1000,5000]){
     const line=node("span");
     line.style.height=flowWidth(n)+"px";
-    byId("widths").append(line,String(n));
+    const item=node("b");
+    item.append(line,fmt(n));
+    byId("widths").append(item);
   }
 }
 function showCoverage(links,extra,show,cutoff){
   const rule=byId("rule").value, net=byId("design").value==="net";
-  const mono=byId("theme").value==="mono";
+  const theme=byId("theme").value, mono=theme==="mono", style=byId("design").value;
+  if(!net)previousStyle=style;
+  const motion=style==="motion" && !mono && !reducedMotion.matches;
+  const colour=!mono && (theme==="dark" || style==="classic");
+  byId("net-toggle").textContent=net?"回到站間流向":"在地圖顯示失衡";
+  byId("net-toggle").setAttribute("aria-pressed",String(net));
   canvas.classList.toggle("mono",mono);
+  byId("stage").classList.toggle("paper",theme!=="dark");
+  byId("stage").classList.toggle("balance-map",net);
+  byId("balance-key").hidden=!net;
+  byId("balance-key").textContent=mono?"圓越大，借還量越高。淨流量請見分析。":"紅色為淨流入，藍色為淨流出。圓越大，借還量越高。";
   const ramp=byId("arc-ramp");
-  for(const el of [ramp,ramp.nextElementSibling,document.querySelector(".legend-ends")]) el.hidden=byId("theme").value!=="dark" && byId("design").value!=="classic";
-  if(mono) for(const el of [ramp,ramp.nextElementSibling,document.querySelector(".legend-ends")])el.hidden=true;
-  byId("style-note").textContent=mono?"箭頭指向還車站":({classic:"",motion:"光點由借車往還車站移動",arrow:"箭頭指向還車站"})[byId("design").value]||"";
+  for(const el of [ramp,ramp.nextElementSibling,document.querySelector(".legend-ends")]) el.hidden=!colour;
+  ramp.previousElementSibling.textContent=motion?"光點由借車站移向還車站":style==="classic"&&!mono?"顏色表示距借車站的遠近":"箭頭指向還車站";
+  byId("style-note").textContent=mono && style!=="arrow"?"黑白模式使用固定箭頭":"";
+
   for(const el of document.querySelectorAll(".flow-controls,#flow-presets,#flow-period-note")) el.hidden=rule!=="fixed";
   byId("day-wrap").hidden=rule!=="day";
   byId("mobile-layer-toggle").disabled=net;
   byId("mobile-flow").disabled=net;
   if(net) byId("mobile-layer-label").textContent="失衡";
-  byId("mobile-flow-value").textContent=rule==="fixed"?controls.min.value:"切換";
+  byId("mobile-flow-value").textContent=rule==="fixed"?controls.min.value:"門檻";
+  byId("mobile-flow-unit").textContent=rule==="fixed"?"筆":"";
+  if(rule!=="fixed")byId("mobile-flow").setAttribute("aria-label","開啟連線門檻設定");
   const box=byId("brief");
   box.replaceChildren();
   for(const id of ["launch","resume","trend"]) byId(id).disabled=!state.pairs;
@@ -2220,17 +2256,22 @@ function showCoverage(links,extra,show,cutoff){
   }
   const n=links.reduce((s,e)=>s+e.count,extra?.count||0);
   const count=links.length+Number(!!extra);
-  if(rule!=="fixed") box.append(node("div",byId("rule").selectedOptions[0].textContent+(rule==="day"?" · 至少 "+cutoff+" 筆":"")));
+
   const daily=byId("daily").ariaPressed==="true";
   byId("total").textContent=daily?decimal(state.total/state.days):fmt(state.total);
   byId("total").nextElementSibling.textContent=daily?"筆／日":"筆借還旅次";
-  byId("context").textContent=[scopeNames[state.view],profileNames[state.profile],periods.get(state.period).title,fmt(state.total)+" 筆"].join(" · ");
+  byId("context").textContent=describe(selection())+" · "+fmt(state.total)+" 筆";
   box.append(node("b",daily?"合計 "+fmt(state.total)+" 筆 · "+state.days+" "+state.basis:"日均 "+decimal(state.total/state.days)+" 筆 · "+state.days+" "+state.basis));
   if(net) box.append(node("div",(mono?"黑白模式請看分析數值":"紅為淨流入，藍為淨流出，灰為平衡")+"。圓點大小表示篩選後借還量。"));
   else if(!show) box.append(node("div","已隱藏站間連線"));
   else {
-    box.append(node("div",fmt(count)+" 條 · 跨站旅次涵蓋 "+pct(n,state.cross)),
-      node("div",fmt(n)+" 筆入圖 ／ "+fmt(state.cross-n)+" 筆未繪"));
+    const row=node("div");row.className="cover-line";
+    const condition=rule==="fixed"?"至少 "+fmt(cutoff)+" 筆":byId("rule").selectedOptions[0].textContent;
+    row.append(node("span",condition+" · "+fmt(count)+" 條"),node("b","跨站涵蓋 "+pct(n,state.cross)));
+    const meter=node("meter");
+    meter.max=state.cross||1;meter.value=n;meter.setAttribute("aria-label","已顯示的跨站旅次占比");
+    box.append(row,meter,node("div","已繪 "+fmt(n)+" 筆　未繪 "+fmt(state.cross-n)+" 筆"));
+
     if(!count && state.cross){
       const b=node("button","無連線達 "+fmt(cutoff)+" 筆，改看前 30 條");
       b.onclick=()=>{byId("rule").value="30";applyThreshold();};box.append(b);
@@ -2287,14 +2328,19 @@ function researchSummary(total,same){
     if(links.length>10)links.pop();
   }
   const ranking=byId("ranking");
-  ranking.replaceChildren(node("h3","主要跨站流向 · 前十名"));
-  addRows(ranking,links);
-  ranking.append(node("h3","借還量前十站 · 點選查看分析"));
-  for(const v of busy.slice(0,10)) rank(ranking,stations[v.id].name,fmt(v.volume),v.volume/state.maxVolume,()=>{
-    focusStations([v.id]);select({station:stations[v.id]});switchPage("analysis");
+  const routes=node("div"),hubs=node("div");
+  routes.dataset.list="flows";hubs.dataset.list="stations";
+  ranking.replaceChildren(routes,hubs);
+  routes.append(node("h3","跨站前十名 · 點選定位路線 · 單位為筆"));
+  addRows(routes,links);
+  hubs.append(node("h3","借還量前十站 · 點選看分析 · 借還各計一次"));
+  pickSection("rank",document.querySelector('[data-rank][aria-pressed="true"]').dataset.rank);
+  for(const v of busy.slice(0,10)) rank(hubs,stations[v.id].name,fmt(v.volume),v.volume/state.maxVolume,()=>{
+    focusStations([v.id]);select({station:stations[v.id]});pickSection("study","balance");switchPage("analysis");
+
   });
   state.distancePending=true;
-  if(!byId("analysis").hidden) ensureDistances();
+  if(!byId("analysis").hidden && !byId("stats").hidden) ensureDistances();
   stationPanel();
 }
 function rank(container,label,value,ratio,action){
@@ -2350,7 +2396,9 @@ function stationPanel(){
   const box=byId("station-info"), id=state.selected?.station?.id;
   byId("trend").disabled=false;
   byId("trend").textContent="36 個月趨勢 · "+(stations[id]?.name||"目前篩選");
-  box.replaceChildren(node("h3","借還失衡 · "+(stations[id]?.name||"淨流量絕對值前十站")));
+  box.replaceChildren(node("h3",stations[id]?.name||"淨流量絕對值前十站"),
+    node("div","站名與借還筆數　　　　　 淨流量 ／ 指數"));
+  box.lastChild.className="memo";
   const values=id===undefined?[...state.balance].filter(v=>v.volume).sort((a,b)=>Math.abs(b.net)-Math.abs(a.net)).slice(0,10):[state.balance[id]];
   for(const v of values){
     const label=stations[v.id].name+" · 借 "+fmt(v.rent)+" 還 "+fmt(v.back);
@@ -2450,7 +2498,6 @@ async function comparisonData(q){
   return {query:q,caption:describe(q),days,basis,edges,total};
 }
 function bindComparison(){
-  byId("heat-open").before(byId("compare-start"));
   const setup=byId("setup"),run=byId("versus"),hint=byId("saved");
   const first=byId("first-period"),next=byId("next-period"),resume=byId("resume");
   for(const select of [first,next]){
