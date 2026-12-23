@@ -48,7 +48,7 @@ const tripLayerModes = [
 ];
 const heatColors = ["#26343f","#253f3e","#285851","#327767","#519e7d","#aaebbb"];
 const heatLimits = [1,10,100,500,2000];
-const directions = {base:"in",rail:"both"};
+const directions = {base:"in",rail:"in"};
 const scopeStations = new Map();
 const monthValues = data?.months ?? [];
 const calendarMonths = monthValues.slice().reverse();
@@ -430,7 +430,7 @@ function drawBase(preview=false) {
   stroke(geometry.districts,"#4a6260",.7,[3,5]);
   ctx.fillStyle = "#4caa8736";
   ctx.fill(geometry.site,"evenodd");
-  stroke(geometry.site,"#9cefd4",2,[6,3]);
+  stroke(geometry.site,"#9cefd4",2.6);
   hitPaths = [];
   if (byId("paths").checked) {
     for (const route of geometry.routes) {
@@ -553,10 +553,13 @@ function drawArc(arc, highlighted, fast, preview) {
     path.push([x+dx*t,y+dy*t-4*rise*t*(1-t)]);
   }
   ctx.globalAlpha = alpha;
-  ctx.lineWidth = (highlighted ? 1.5 : 0)+.85+intensity*.62;
+  ctx.lineWidth = (highlighted ? 1.5 : 0)+flowWidth(edge.count);
   ctx.beginPath();
   ctx.moveTo(x,y);
-  if (useGradient) {
+  if (byId("theme").value!=="dark" && byId("design").value!=="classic") {
+    ctx.strokeStyle=byId("theme").value==="mono"?"#111":"#006988";
+    ctx.quadraticCurveTo(x+dx/2,controlY,endX,endY);
+  } else if (useGradient) {
     // The projected x coordinate varies linearly along a raised arc.
     const gradientY = alongX ? y : endY;
     const gradient = ctx.createLinearGradient(x,y,endX,gradientY);
@@ -579,6 +582,19 @@ function drawArc(arc, highlighted, fast, preview) {
   }
   ctx.stroke();
   ctx.globalAlpha = 1;
+  const design=byId("theme").value==="mono"?"arrow":byId("design").value;
+  if (!preview && design!=="classic" && Math.hypot(dx,dy)>13) {
+    const t=design==="motion" ? (performance.now()%3200)/3200 : .68;
+    ctx.save();
+    ctx.translate(x+dx*t,y+dy*t-4*rise*t*(1-t));
+    ctx.rotate(Math.atan2(dy-4*rise*(1-2*t),dx));
+    ctx.globalAlpha=alpha>.2 ? .95 : .14;
+    ctx.fillStyle=byId("theme").value==="dark"?"#fff":"#132d3c";
+    ctx.beginPath();
+    if(design==="motion") ctx.arc(0,0,2.8,0,Math.PI*2);
+    else {ctx.moveTo(5,0);ctx.lineTo(-4,3.6);ctx.lineTo(-4,-3.6);ctx.closePath();}
+    ctx.fill();ctx.restore();
+  }
   arc.path = path;
   hitArcs.push(arc);
 }
@@ -616,7 +632,11 @@ function draw(time=performance.now()) {
   ctx.setTransform(camera.pixel,0,0,camera.pixel,0,0);
   ctx.lineJoin = ctx.lineCap = "round";
   const preview = touchMoving || sliderMoving;
+  const paper = byId("theme").value!=="dark";
+  const design = byId("design").value;
+  if(paper) ctx.filter="invert(1) grayscale(1)";
   drawBase(preview);
+  ctx.filter="none";
   hitArcs = [];
   hitPoints = [];
   const held = state.pairs ? state.selected?.edge : null;
@@ -625,37 +645,64 @@ function draw(time=performance.now()) {
   for (const edge of state.visible) {
     if (edge.a===edge.b && edge!==held) drawLoop(edge,station===edge.a);
   }
-  if (held && held.a===held.b && byId("show-loops").checked) drawLoop(held,true);
-  drawStationLinks(held,station,fastArcs,preview);
+  if (design!=="net" && held && held.a===held.b && byId("show-loops").checked) drawLoop(held,true);
+  if(design!=="net") drawStationLinks(held,station,fastArcs,preview);
   const chosen = new Set([endpoint(controls.rent.value),endpoint(controls.back.value),
     held?.a,held?.b,state.selected?.station?.id]);
   const origin = held && held.a!==held.b ? held.a : null;
   ctx.textAlign = "left";
   ctx.font = '12px "Microsoft JhengHei",sans-serif';
   const scope = scopeStations.get(state.view);
+  const boxes=[];
   const showLabels = byId("labels").checked && camera.scale>.045;
   for (const station of stations) {
     const p = project(station.p);
     if (!visiblePoint(p,8)) continue;
     const active = chosen.has(station.id);
     const scoped = scope?.has(station.id);
-    const radius = active ? 5 : scoped ? 3 : camera.scale>.04 ? 2.7 : 1.7;
+    const balance=design==="net" && state.balance?.[station.id];
+    if (!active && !scoped && camera.scale<.028 && !state.hubs?.has(station.id) && !balance?.volume) continue;
+    const radius = balance?.volume ? 2+Math.sqrt(balance.volume/state.maxVolume)*14 : active ? 5 : scoped ? 3 : camera.scale>.04 ? 2.7 : 1.7;
     ctx.fillStyle = station.id===origin ? "#3ebbf8" : active ? "#f9d277" : scoped ? "#182528" : "#b9e8df";
     ctx.beginPath();
+    if(paper) ctx.fillStyle=active?"#ad3c00":scoped?"#007865":"#495968";
+    if(balance?.volume) {
+      ctx.fillStyle=balance.net>0?"#ef5947":"#267eea";
+      ctx.globalAlpha=.45+.55*Math.abs(balance.net/balance.volume);
+      if(!balance.net) ctx.fillStyle="#999";
+    }
     ctx.arc(...p,radius,0,2*Math.PI);
     ctx.fill();
+    ctx.globalAlpha=1;
     if (scoped && !active) {
       ctx.strokeStyle = "#bfeee1";
       ctx.lineWidth = 1.1;
       ctx.stroke();
     }
     hitPoints.push({station,p});
-    if (active || showLabels) {
+    if (active || showLabels || (state.hubs?.has(station.id) && camera.scale>.025)) {
+      const [x,y]=p,w=ctx.measureText(station.name).width+12;
+      if(!active && boxes.some(([u,v,l])=>Math.abs(y-v)<17 && x<u+l && u<x+w)) continue;
+      boxes.push([x,y,w]);
+      ctx.fillStyle=active?"#ffd979":"#e0fff7";
       ctx.strokeStyle = "#122025";
       ctx.lineWidth = 3;
       ctx.strokeText(station.name,p[0]+7,p[1]-5);
       ctx.fillText(station.name,p[0]+7,p[1]-5);
     }
+  }
+  if(design==="motion" && byId("theme").value!=="mono" && !preview && !document.hidden && state.visibleLinks.length) invalidate();
+  if(state.view!=="city"){
+    ctx.save();
+    groundTransform();
+    if(state.view==="base"){
+      stroke(geometry.site,paper?"#075547":"#abffe3",2);
+    }else{
+      const circle=new Path2D();
+      circle.arc(cityViews.rail[0],cityViews.rail[1],scopeRadius,0,Math.PI*2);
+      stroke(circle,paper?"#075547":"#abffe3",1.5,[5,4]);
+    }
+    ctx.restore();
   }
   const rotation = "rotate("+(-camera.angle)+"rad)";
   for (const id of ["north-arrow","mobile-north-arrow"]) {
@@ -805,7 +852,10 @@ function showTip(p,item) {
 
 function select(item) {
   state.selected = item;
+  if(state.pairs) stationPanel();
+  const prior=state.tracked;
   state.tracked = item?.edge ? pairKey(item.edge.a,item.edge.b) : null;
+  if(state.pairs && (prior!==null||state.tracked!==null)) applyThreshold();
   updateDetail();
   updateFilterChips();
   invalidate();
@@ -955,6 +1005,7 @@ function updateFilter() {
     if (from === to) same += count;
   }
   state.filtered = filtered;
+  researchSummary(total,same);
   byId("total").textContent = fmt(total);
   byId("summary").textContent = fmt(filtered.length)+" 組站對 · "+fmt(same)+" 筆同站借還";
   byId("heat-open").disabled = !filtered.length;
@@ -968,6 +1019,7 @@ function updateFilter() {
 }
 
 function setThreshold(value) {
+  byId("rule").value="fixed";
   controls.min.value = value;
   applyThreshold();
 }
@@ -995,10 +1047,12 @@ function applyThreshold() {
   const entered = controls.min.valueAsNumber;
   const min = Number.isFinite(entered) ? clamp(Math.round(entered),1,9999999) : profileThresholds[state.profile];
   profileThresholds[state.profile] = min;
-  const showLinks = byId("show-links").checked;
-  const showLoops = byId("show-loops").checked;
+  const showLinks = byId("show-links").checked && byId("design").value!=="net";
+  const showLoops = byId("show-loops").checked && byId("design").value!=="net";
   updateMobileLayerToggle(showLinks,showLoops);
   const minimumLoopCount = state.loopClasses[0].minimum;
+  const rule=byId("rule").value;
+  const cutoff=rule==="day"?Math.ceil(Math.max(.001,+byId("day-min").value)*state.days):rule==="fixed"?min:1;
   const stationLinks = [], loops = [];
   let maxLink = 0;
   for (const edge of state.filtered) {
@@ -1006,10 +1060,15 @@ function applyThreshold() {
       if (showLoops && edge.count>=minimumLoopCount) loops.push(edge);
     } else {
       maxLink = Math.max(maxLink,edge.count);
-      if (edge.count>=min) stationLinks.push(edge);
+      if (edge.count>=cutoff) stationLinks.push(edge);
     }
   }
   if (showLinks) stationLinks.sort((a,b) => b.count-a.count);
+  if(rule.startsWith("p") && showLinks){
+    let i=0, n=0;
+    while(i<stationLinks.length && n*100<state.cross*Number(rule.slice(1))) n+=stationLinks[i++].count;
+    stationLinks.length=i;
+  } else if(Number(rule)>0) stationLinks.length=Math.min(stationLinks.length,Number(rule));
   const shownLinks = showLinks ? stationLinks.slice(0,maxStationLinks).reverse() : [];
   loops.sort((a,b) => b.count-a.count);
   state.visibleLinks = shownLinks;
@@ -1040,13 +1099,14 @@ function applyThreshold() {
   byId("flow-loops").hidden = !showLoops;
   byId("flow-loops").textContent = "同站借還圓環 "+fmt(loops.length)+" 個";
   const lower = byId("lower-flow");
-  lower.hidden = !showLinks || !maxLink || maxLink>=min;
+  lower.hidden = rule!=="fixed" || !showLinks || !maxLink || maxLink>=min;
   lower.textContent = "改用 "+fmt(maxLink)+" 筆";
   lower.dataset.threshold = maxLink;
   const recovery = byId("map-flow-recovery");
   recovery.hidden = !state.pairs || lower.hidden || Boolean(extra);
   recovery.textContent = "無站間連線 · 降至 "+fmt(maxLink)+" 筆";
   recovery.dataset.threshold = maxLink;
+  showCoverage(shownLinks,extra?held:null,showLinks,cutoff);
   updateFilterChips();
   invalidate();
 }
@@ -1281,28 +1341,34 @@ function heatmap() {
     if (dialog.open) dialog.close();
     return;
   }
+  const subset=byId("exclude").ariaPressed==="true"?state.filtered.filter(e=>e.a!==e.b):state.filtered;
+  const unit=byId("unit").value;
   const districts = state.matrixMode==="district";
   const group = districts ? districtOf : id => id;
-  const limits = districts ? [1,100,1000,10000,50000] : heatLimits;
-  const legend = districts ? ["0","1–99","100–999","1,000–9,999","10,000–49,999","50,000 以上"] :
+  let limits = districts ? [1,100,1000,10000,50000] : heatLimits;
+  let legend = districts ? ["0","1–99","100–999","1,000–9,999","10,000–49,999","50,000 以上"] :
     ["0","1–9","10–99","100–499","500–1,999","2,000 以上"];
   const label = (id,side) => id===-1 ? "其他"+side+"站" : districts ? id : stations[id].name;
   const rentals = new Map(), returns = new Map();
-  for (const edge of state.filtered) {
+  for (const edge of subset) {
     const a = group(edge.a), b = group(edge.b);
     rentals.set(a,(rentals.get(a)||0)+edge.count);
     returns.set(b,(returns.get(b)||0)+edge.count);
   }
-  const ordered = values => districts ? [...values.keys()].sort((a,b) => a.localeCompare(b,"zh-TW")) :
-    [...values].sort((a,b) => b[1]-a[1]).slice(0,14).map(([id]) => id);
+  const ordered = values => districts && byId("order").ariaPressed!=="true" ? [...values.keys()].sort((a,b) => a.localeCompare(b,"zh-TW")) :
+    [...values].sort((a,b) => b[1]-a[1]).slice(0,districts?Infinity:14).map(([id]) => id);
   const rows = ordered(rentals), columns = ordered(returns);
+  if(!districts && byId("order").ariaPressed!=="true"){
+    const byName=(a,b)=>stations[a].name.localeCompare(stations[b].name,"zh-TW");
+    rows.sort(byName);columns.sort(byName);
+  }
   const rowIds = new Set(rows), columnIds = new Set(columns);
   if (rentals.size>rows.length) rows.push(-1);
   if (returns.size>columns.length) columns.push(-1);
   const grid = new Map(rows.map(row => [row,new Map()]));
   const rowTotals = new Map(), columnTotals = new Map();
   let total = 0;
-  for (const edge of state.filtered) {
+  for (const edge of subset) {
     const from = group(edge.a), to = group(edge.b);
     const a = rowIds.has(from) ? from : -1;
     const b = columnIds.has(to) ? to : -1;
@@ -1329,6 +1395,16 @@ function heatmap() {
     cell.textContent = fmt(count);
     return cell;
   }
+  const value=(a,b,n)=>unit==="count"?n:100*n/(unit==="row"?rowTotals.get(a):columnTotals.get(b));
+  const render=n=>unit==="count"?fmt(n):n.toFixed(2)+"%";
+  const values=rows.flatMap(a=>columns.map(b=>value(a,b,grid.get(a).get(b)?.count||0))).filter(n=>n>0).sort((a,b)=>a-b);
+  const bins=byId("bins").value;
+  if(unit!=="count" || bins!=="fixed"){
+    limits=bins==="fixed"?[0.000001,1,5,20,50]:Array.from({length:5},(_,i)=>bins==="quant"?
+      values[Math.floor(i*values.length/5)] : values[0]*Math.pow(values.at(-1)/values[0],i/5));
+    limits=values.length?[...new Set(limits)]:[];
+    legend=["0",...limits.map((n,i)=>i?"≥ "+render(unit==="count"?Math.ceil(n):n):"> 0")];
+  }
   const body = table.createTBody();
   for (const a of rows) {
     const row = body.insertRow();
@@ -1338,11 +1414,13 @@ function heatmap() {
     for (const b of columns) {
       const td = row.insertCell(), entry = grid.get(a).get(b);
       const count = entry?.count || 0;
-      const bin = limits.filter(limit => count>=limit).length;
+      const amount=value(a,b,count);
+      const bin = limits.filter(limit => amount>=limit).length;
+      td.title=fmt(count)+" 筆";
       td.style.setProperty("--shade",heatColors[bin]);
       if (bin>=4) td.style.color = "#102420";
-      if (!count || (!districts && !entry.edge)) { td.textContent = count ? fmt(count) : "—"; continue; }
-      const button = node("button",fmt(count));
+      if (!count || (!districts && !entry.edge)) { td.textContent = count ? render(amount) : "—"; continue; }
+      const button = node("button",render(amount));
       button.type = "button";
       button.setAttribute("aria-label",districts ? a+" 至 "+b+"，"+fmt(count)+" 筆旅次" : linesFor({edge:entry.edge}).join("，"));
       button.addEventListener("click",() => {
@@ -1366,7 +1444,7 @@ function heatmap() {
   byId("matrix-description").textContent = districts ?
     "列為借車行政區，欄為還車行政區。點選數值可在地圖上篩選該區對。" :
     "列為借車站，欄為還車站。各列出前 14 站，其餘合併。點選數值可在地圖上定位站對。";
-  byId("matrix-description").textContent += " 熱圖包含低於繪圖門檻的旅次。";
+  byId("matrix-description").textContent += subset.length?" 含門檻下旅次。合計為筆數。":" 排除同站後無旅次。";
   for (const button of byId("matrix-modes").children) {
     button.setAttribute("aria-pressed",button.dataset.matrix===state.matrixMode);
   }
@@ -1736,7 +1814,7 @@ function bindInputs() {
     button.addEventListener("click",() => {
       const direction = button.dataset.direction;
       const scope = scopeNames[state.view];
-      directions[state.view] = direction;
+      directions.base = directions.rail = direction;
       updateScopeNote();
       updateFilter();
       const messages = {out:"從"+scope+"借車",in:"到"+scope+"還車",both:scope+"借還車"};
@@ -1983,10 +2061,381 @@ function init() {
     "）、臺南市自行車道 "+fmt(data.paths.length)+" 個路段、公共自行車電子票證資料（TO1A）3 份。";
   updateOptions();
   bindInputs();
+  bindResearch();
   new ResizeObserver(resize).observe(byId("stage"));
   resize();
   changeScope(scopeFromHash());
   updatePeriod();
+}
+
+// Controls share the same filtered OD records. Drawing limits never remove records from statistics.
+const flowWidth=n=>n<100?1:n<500?2:n<1000?3:n<5000?4:6;
+const pct=(n,total)=>total?(100*n/total).toFixed(2)+"%":"—";
+const decimal=n=>n.toLocaleString("zh-TW",{maximumFractionDigits:2});
+const pageButtons=document.querySelectorAll("[data-page]");
+function switchPage(page){
+  byId("panel-content").dataset.current=page;
+  for(const button of pageButtons){
+    const active=button.dataset.page===page;
+    button.setAttribute("aria-pressed",active);
+    byId(button.dataset.page).hidden=!active;
+  }
+  byId("existing").hidden=page!=="filters";
+  document.querySelector(".panel").scrollTop=0;
+  byId("panel-content").scrollTop=0;
+}
+function bindResearch(){
+  byId("stable").onchange=trend;
+  byId("daily").onclick=()=>{
+    const b=byId("daily");
+    b.ariaPressed=String(b.ariaPressed!=="true");
+    b.textContent=b.ariaPressed==="true"?"切換總量":"切換日均";
+    if(state.pairs) applyThreshold();
+  };
+  byId("heat-open").after(byId("detail"));
+  for(const b of pageButtons) b.onclick=()=>switchPage(b.dataset.page);
+  for(const id of ["theme","design","rule","day-min"]) byId(id).onchange=()=>applyThreshold();
+  for(const id of ["bins","unit"]) byId(id).onchange=heatmap;
+  for(const id of ["exclude","order"]) byId(id).onclick=e=>{
+    const el=e.currentTarget;
+    el.setAttribute("aria-pressed",el.ariaPressed!=="true");
+    heatmap();
+  };
+  byId("csv").onclick=()=>{
+    const csv=[...byId("matrix-scroll").querySelectorAll("tr")].map(row=>[...row.cells].map(c=>
+      '"'+c.innerText.replaceAll('"','""')+'"').join(",")).join("\r\n");
+    const a=node("a");
+    a.href=URL.createObjectURL(new Blob(["\uFEFF",csv],{type:"text/csv;charset=utf-8"}));
+    a.download="OD-"+state.period+"-"+state.profile+"-"+state.view+".csv";
+    a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+  };
+  byId("trend").onclick=trend;
+  bindComparison();
+  byId("widths").replaceChildren(node("div","線寬下限（筆）"));
+  for(const n of [1,100,500,1000,5000]){
+    const line=node("span");
+    line.style.height=flowWidth(n)+"px";
+    byId("widths").append(line,String(n));
+  }
+}
+function showCoverage(links,extra,show,cutoff){
+  const rule=byId("rule").value, net=byId("design").value==="net";
+  const mono=byId("theme").value==="mono";
+  canvas.classList.toggle("mono",mono);
+  const ramp=byId("arc-ramp");
+  for(const el of [ramp,ramp.nextElementSibling,document.querySelector(".legend-ends")]) el.hidden=byId("theme").value!=="dark" && byId("design").value!=="classic";
+  if(mono) for(const el of [ramp,ramp.nextElementSibling,document.querySelector(".legend-ends")])el.hidden=true;
+  byId("style-note").textContent=mono?"箭頭指向還車站":({classic:"",motion:"光點由借車往還車站移動",arrow:"箭頭指向還車站"})[byId("design").value]||"";
+  for(const el of document.querySelectorAll(".flow-controls,#flow-presets,#flow-period-note")) el.hidden=rule!=="fixed";
+  byId("day-wrap").hidden=rule!=="day";
+  byId("mobile-layer-toggle").disabled=net;
+  byId("mobile-flow").disabled=net;
+  if(net) byId("mobile-layer-label").textContent="失衡";
+  byId("mobile-flow-value").textContent=rule==="fixed"?controls.min.value:"切換";
+  const box=byId("brief");
+  box.replaceChildren();
+  for(const id of ["pin","trend"]) byId(id).disabled=!state.pairs;
+  byId("versus").disabled=!state.pairs||!reference;
+  if(!state.pairs){
+    trendRun++;
+    byId("context").textContent="等待資料…";
+    for(const id of ["stats","station-info","audit","ranking","series"]) byId(id).replaceChildren();
+    state.balance=null;state.hubs=null;return;
+  }
+  const n=links.reduce((s,e)=>s+e.count,extra?.count||0);
+  const count=links.length+Number(!!extra);
+  if(rule!=="fixed") box.append(node("div",byId("rule").selectedOptions[0].textContent+(rule==="day"?" · 至少 "+cutoff+" 筆":"")));
+  const daily=byId("daily").ariaPressed==="true";
+  byId("total").textContent=daily?decimal(state.total/state.days):fmt(state.total);
+  byId("total").nextElementSibling.textContent=daily?"筆／日":"筆借還旅次";
+  byId("context").textContent=[scopeNames[state.view],profileNames[state.profile],periods.get(state.period).title,fmt(state.total)+" 筆"].join(" · ");
+  box.append(node("b",daily?"合計 "+fmt(state.total)+" 筆 · "+state.days+" "+state.basis:"日均 "+decimal(state.total/state.days)+" 筆 · "+state.days+" "+state.basis));
+  if(net) box.append(node("div",(mono?"黑白模式請看分析數值":"紅為淨流入，藍為淨流出，灰為平衡")+"。圓點大小表示篩選後借還量。"));
+  else if(!show) box.append(node("div","已隱藏站間連線"));
+  else {
+    box.append(node("div",fmt(count)+" 條 · 跨站旅次涵蓋 "+pct(n,state.cross)),
+      node("div",fmt(n)+" 筆入圖 ／ "+fmt(state.cross-n)+" 筆未繪"));
+    if(!count && state.cross){
+      const b=node("button","無連線達 "+fmt(cutoff)+" 筆，改看前 30 條");
+      b.onclick=()=>{byId("rule").value="30";applyThreshold();};box.append(b);
+    }
+    if(rule.startsWith("p") && n*100<state.cross*Number(rule.slice(1))) box.append(node("div","受 1,000 條上限限制，未達目標"));
+  }
+}
+function calendarDays(months,profile){
+  let days=0;
+  for(const month of months){
+    const d=new Date(month+"-01T00:00:00Z"), m=d.getUTCMonth();
+    for(;d.getUTCMonth()===m;d.setUTCDate(d.getUTCDate()+1)){
+      if(profile==="all" || ([0,6].includes(d.getUTCDay())===(profile==="weekend"))) days++;
+    }
+  }
+  return days;
+}
+function researchSummary(total,same){
+  const {months,title}=periods.get(state.period);
+  const archive=data.archives.find(([,start,end])=>title===start+" ～ "+end);
+  const covered=archive?.[3] || (state.period==="all"?data.archives.reduce((s,row)=>s+row[3],0):0);
+  const exact=state.profile==="all" && covered;
+  state.days=exact||calendarDays(months,state.profile);
+  state.basis=exact?"涵蓋日":"日曆日（估）";
+  state.total=total;state.cross=total-same;
+  const sum=k=>months.reduce((s,m)=>s+data.accounting[m][k],0);
+  byId("audit").textContent=[
+    "全市原始資料 · 未套用範圍與群像",
+    fmt(sum("rows"))+" 筆，定位率 "+pct(sum("mapped"),sum("rows")),
+    "可定位 "+fmt(sum("mapped"))+" ／ 未匹配 "+fmt(sum("unmatched"))+" ／ 異常 "+fmt(sum("invalid")),
+    "資料涵蓋 "+(covered?covered+" 天":"天數未提供")+"，缺漏日期未提供。單月與週間、週末日均採日曆估算，未扣缺日。",
+    "群像限一般型 2.0，依 06–23 時借車日分類，兩者相加不等於全部。無逐時或還車時間，無法判定尖峰。",
+    "各期沿用 "+data.stationSnapshot+" 站點，站點遷移、增撤與實際營運日未校正。跨期變化可能受供給影響。",
+    "兩區沿用相同方向。計畫區為界外加 500 公尺，車站為中心半徑 500 公尺，面積不同。"
+  ].join("\n\n");
+  state.balance=stations.map(st=>({id:st.id,rent:0,back:0}));
+  for(const e of state.filtered){
+    state.balance[e.a].rent+=e.count;
+    state.balance[e.b].back+=e.count;
+  }
+  for(const v of state.balance){v.volume=v.back+v.rent;v.net=v.back-v.rent;}
+  const busy=[...state.balance].filter(v=>v.volume).sort((a,b)=>b.volume-a.volume);
+  state.maxVolume=busy[0]?.volume||1;
+  state.hubs=new Set(busy.slice(0,6).map(s=>s.id));
+  const links=state.filtered.filter(e=>e.a!==e.b).sort((a,b)=>b.count-a.count);
+  const ranking=byId("ranking");
+  ranking.replaceChildren(node("h3","主要跨站流向 · 前十名"));
+  addRows(ranking,links);
+  ranking.append(node("h3","借還量前十站 · 點選查看分析"));
+  for(const v of busy.slice(0,10)) rank(ranking,stations[v.id].name,fmt(v.volume),v.volume/state.maxVolume,()=>{
+    focusStations([v.id]);select({station:stations[v.id]});switchPage("analysis");
+  });
+  distanceStats(links,same);
+  stationPanel();
+}
+function rank(container,label,value,ratio,action){
+  const bar=node(action?"button":"div");
+  bar.className="rank";
+  bar.style.background="linear-gradient(90deg,#265149 "+ratio*100+"%,#1a2a2c 0)";
+  bar.append(node("span",label),node("b",value));
+  if(action) bar.onclick=action;
+  container.append(bar);
+}
+function addRows(container,links){
+  if(!links.length) container.append(node("p","無跨站旅次"));
+  for(const e of links.slice(0,10)) rank(container,stations[e.a].name+" → "+stations[e.b].name,
+    fmt(e.count),e.count/links[0].count,()=>focusPair(e));
+}
+function distanceStats(links,same){
+  const box=byId("stats");
+  const zone=scopeStations.get(state.view);
+  const size=zone?.size||stations.length;
+  const events=state.balance.filter(v=>!zone||zone.has(v.id)).reduce((s,v)=>s+v.volume,0);
+  box.replaceChildren(node("h3","篩選結果 · 全部符合旅次"),
+    node("div","同站 "+pct(same,state.total)+" ／ 跨站 "+pct(state.cross,state.total)),
+    node("div","範圍內每站每日 "+decimal(events/size/state.days)+" 次借還（"+size+" 站，借還各計一次）"));
+  if(!links.length) return;
+  const bounds=[500,1000,2000,3000,5000,Infinity], bins=bounds.map(()=>0);
+  let sum=0;
+  for(const e of links){
+    const [x,y]=stations[e.a].p,[u,v]=stations[e.b].p;
+    e.metres=Math.hypot(x-u,y-v);
+    bins[bounds.findIndex(b=>e.metres<b)]+=e.count;
+    sum+=e.count*e.metres;
+  }
+  links.sort((a,b)=>a.metres-b.metres);
+  function quantile(p){
+    let k=0;
+    return Math.round(links.find(e=>(k+=e.count)>=p*state.cross).metres);
+  }
+  box.append(node("h3","跨站直線距離 · 依旅次加權"),
+    node("div","平均 "+fmt(Math.round(sum/state.cross))+" m ／ 中位 "+fmt(quantile(.5))+" m"),
+    node("div","P75 "+fmt(quantile(.75))+" m ／ P90 "+fmt(quantile(.9))+" m"));
+  bins.forEach((n,i)=>rank(box,["< 0.5","0.5–1","1–2","2–3","3–5","≥ 5"][i]+" km",fmt(n)+" · "+pct(n,state.cross),n/state.cross));
+  box.append(node("div","區間含下限、不含上限。站間距離非騎乘里程。"));
+}
+let trendRun=0;
+function stationPanel(){
+  trendRun++;
+  byId("series").replaceChildren();
+  const box=byId("station-info"), id=state.selected?.station?.id;
+  byId("trend").disabled=false;
+  byId("trend").textContent="36 個月趨勢 · "+(stations[id]?.name||"目前篩選");
+  box.replaceChildren(node("h3","借還失衡 · "+(stations[id]?.name||"淨流量絕對值前十站")));
+  const values=id===undefined?[...state.balance].filter(v=>v.volume).sort((a,b)=>Math.abs(b.net)-Math.abs(a.net)).slice(0,10):[state.balance[id]];
+  for(const v of values){
+    const label=stations[v.id].name+" · 借 "+fmt(v.rent)+" 還 "+fmt(v.back);
+    rank(box,label,(v.net>0?"+":"")+fmt(v.net)+" ／ "+(v.volume?(v.net/v.volume).toFixed(2):"—"),Math.abs(v.net)/(v.volume||1),
+      ()=>{focusStations([v.id]);select({station:stations[v.id]});});
+  }
+  box.append(node("p","淨流量＝還－借，指數＝淨流量／借還總量。單向篩選只反映所選旅次，評估站點平衡請用雙向且不限起訖站。"));
+  if(id!==undefined){
+    for(const [k,title] of [["b","主要來源"],["a","主要去向"]]){
+      box.append(node("h3",title));
+      addRows(box,state.filtered.filter(e=>e[k]===id&&e.a!==e.b).sort((a,b)=>b.count-a.count));
+    }
+  }
+}
+async function trend(){
+  const token=++trendRun, el=byId("series"), id=state.selected?.station?.id;
+  const a=endpoint(controls.rent.value), b=endpoint(controls.back.value), zone=scopeStations.get(state.view);
+  const direction=directions[state.view], dist=state.districtPair, profile=state.profile;
+  const rows=[];
+  const continuous=byId("stable").checked;
+  let kept=null;
+  try{
+    if(continuous){
+      const monthsActive=new Uint8Array(stations.length);
+      for(const m of data.months){
+        el.textContent="比對有紀錄站點 "+m;
+        const file=await loadMonth(m,profile!=="all");
+        if(token!==trendRun)return;
+        const active=new Set();
+        for(let j=0;j<file.byteLength;j+=8){
+          if(profile!=="all"&&!file.getUint16(j+(profile==="weekday"?4:6),true))continue;
+          const key=file.getUint32(j,true);
+          active.add(key>>>16);active.add(key&65535);
+        }
+        for(const st of active)monthsActive[st]++;
+      }
+      kept=new Set(stations.filter(st=>monthsActive[st.id]===data.months.length).map(st=>st.id));
+    }
+    for(const m of data.months){
+      const file=await loadMonth(m,profile!=="all");
+      if(token!==trendRun) return;
+      el.textContent="讀取 "+m+"…";
+      let rent=0,back=0,total=0;
+      for(let i=0;i<file.byteLength;i+=8){
+        const key=file.getUint32(i,true),from=key>>>16,to=key&65535;
+        if(kept&&(!kept.has(from)||!kept.has(to)))continue;
+        if(id!==undefined && from!==id && to!==id) continue;
+        if((a!==null&&a!==from)||(b!==null&&b!==to)) continue;
+        if(zone && !((direction!=="in" && zone.has(from)) || (direction!=="out" && zone.has(to)))) continue;
+        if(dist && (districtOf(from)!==dist[0]||districtOf(to)!==dist[1])) continue;
+        const n=profile==="all"?file.getUint32(i+4,true):file.getUint16(i+(profile==="weekday"?4:6),true);
+        total+=n;if(from===id)rent+=n;if(to===id)back+=n;
+      }
+      rows.push({m,total,rent,back});
+    }
+    const chart=node("canvas");chart.width=600;chart.height=250;chart.id="chart";
+    const c=chart.getContext("2d"), peak=Math.max(1,...rows.map(r=>r.total));
+    el.replaceChildren(node("p",id===undefined?"總旅次":"綠為借、橘為還。總旅次同站只計一次。"),chart);
+    for(const k of id===undefined?["total"]:["rent","back"]){
+      c.strokeStyle=k==="back"?"#ffb76a":"#85efd0";c.lineWidth=4;c.beginPath();
+      rows.forEach((r,i)=>c.lineTo(6+i*16.7,240-226*r[k]/peak));c.stroke();
+    }
+    if(kept)el.append(node("div",kept.size+" 站每月均有此群組紀錄，僅納入兩端均符合者，非營運日證明。"));
+    el.append(node("div","2023.11 → 2026.10 ｜ 月量、年增率"));
+    rows.forEach((r,i)=>{
+      const last=rows[i-12]?.total;
+      rank(el,r.m+(id===undefined?"":" 借"+fmt(r.rent)+" 還"+fmt(r.back)),fmt(r.total)+" · "+(last?pct(r.total-last,last):"—"),r.total/peak);
+    });
+    el.append(node("div","零筆可能尚未設站或缺資料，年增率按同月總量計。"));
+  }catch{if(token===trendRun) el.textContent="未能取得完整月檔，請重試。";}
+}
+
+// Keep a fixed baseline independent of subsequent filters.
+let reference;
+function snapshot(){
+  const caption=[scopeNames[state.view],{in:"還車",out:"借車",both:"借還"}[directions[state.view]],profileNames[state.profile],
+    periods.get(state.period).title,stations[controls.rent.value]?.name,stations[controls.back.value]?.name,state.districtPair?.join("→")].filter(Boolean).join(" · ");
+  return {caption,days:state.days,basis:state.basis,edges:state.filtered,total:state.total};
+}
+function bindComparison(){
+  byId("pin").onclick=()=>{
+    reference=snapshot();
+    byId("saved").textContent="A ｜ "+reference.caption+"。切換條件後按「與目前比較」。";
+    byId("versus").disabled=false;
+  };
+  const l=byId("left"),r=byId("right"), dialog=byId("compare");
+  let pair,diff,delta,view;
+  function redraw(){
+    const old={...camera};
+    Object.assign(camera,view,{w:540,h:340,pixel:2,pitch:0,angle:0});
+    try{
+      for(const [i,cv] of [l,r].entries()){
+        cv.width=1080;cv.height=680;
+        const c=cv.getContext("2d");
+        const [x,y]=project([0,0]);
+        c.setTransform(2*camera.scale,0,0,-2*camera.scale,x*2,y*2);
+        c.fillStyle="#203637";c.fill(geometry.districts,"evenodd");
+        c.strokeStyle="#425657";c.lineWidth=1/camera.scale;c.stroke(geometry.roads);
+        c.strokeStyle="#b0ebd0";c.stroke(geometry.site);
+        c.setTransform(2,0,0,2,0,0);
+        c.font="13px sans-serif";c.fillStyle="#9eb4b0";
+        for(const [name,p] of geometry.labels) c.fillText(name,...project(p));
+        for(const e of (i&&delta?diff:pair[i].top).slice(0,50).reverse()){
+          const [u,v]=project(stations[e.a].p),[w,z]=project(stations[e.b].p);
+          c.strokeStyle=e.avg<0?"#77acff":i&&delta?"#ff9577":"#73f7d4";
+          c.lineWidth=1+Math.log1p(Math.abs(e.avg));c.globalAlpha=.78;
+          c.beginPath();c.moveTo(u,v);c.lineTo(w,z);c.stroke();
+          c.save();c.translate(u+.7*(w-u),v+.7*(z-v));c.rotate(Math.atan2(z-v,w-u));
+          c.beginPath();c.moveTo(-5,-3);c.lineTo(0,0);c.lineTo(-5,3);c.stroke();c.restore();
+        }
+      }
+    }finally{Object.assign(camera,old);}
+  }
+  for(const cv of [l,r]){
+    let start;
+    cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);start=[e.clientX,e.clientY];};
+    cv.onpointermove=e=>{
+      if(!cv.hasPointerCapture(e.pointerId)||!start)return;
+      const f=540/cv.clientWidth/view.scale;
+      view.x-=(e.clientX-start[0])*f;view.y+=(e.clientY-start[1])*f;
+      start=[e.clientX,e.clientY];redraw();
+    };
+  }
+  byId("more").onclick=()=>{view.scale*=1.4;redraw();};
+  byId("less").onclick=()=>{view.scale/=1.4;redraw();};
+  byId("delta").onclick=()=>{
+    delta=!delta;byId("delta").textContent=delta?"還原 B":"差值圖";
+    byId("cap-b").textContent=delta?"B − A ｜ 橘增、藍減 · 日均差值":pair[1].label;
+    redraw();
+  };
+  byId("versus").onclick=()=>{
+    pair=[reference,snapshot()];delta=false;byId("delta").textContent="差值圖";
+    const changes=new Map();
+    pair.forEach((p,i)=>{
+      p.label=(i?"B":"A")+" ｜ "+p.caption+" ｜ "+fmt(p.total)+" 筆 ／ "+p.days+" "+p.basis+" · 日均 "+decimal(p.total/p.days);
+      byId(i?"cap-b":"cap-a").textContent=p.label;
+      p.top=[];
+      for(const {a,b,count} of p.edges){
+        if(a===b)continue;
+        const avg=count/p.days,key=pairKey(a,b);
+        p.top.push({a,b,avg});
+        changes.set(key,{a,b,avg:(changes.get(key)?.avg||0)+(i?avg:-avg)});
+      }
+      p.top.sort((a,b)=>b.avg-a.avg);
+    });
+    diff=[...changes.values()].filter(e=>Math.abs(e.avg)>1e-10).sort((a,b)=>Math.abs(b.avg)-Math.abs(a.avg));
+    const [a,b]=pair, change=b.total/b.days-a.total/a.days;
+    byId("change").textContent="日均總量差 "+decimal(change)+" 筆（"+pct(change,a.total/a.days)+"）。兩圖取跨站日均前 50 條，拖曳同步平移。下列按日均差絕對值排序。請留意範圍、方向、車種與時段差異。";
+    byId("diff").replaceChildren();
+    for(const e of diff.slice(0,10))rank(byId("diff"),stations[e.a].name+" → "+stations[e.b].name,e.avg.toFixed(3),Math.abs(e.avg/diff[0].avg));
+    view={x:camera.x,y:camera.y,scale:camera.scale*Math.min(540/camera.w,340/camera.h)};
+    const matrix=node("details");
+    matrix.append(node("summary","行政區起訖差值矩陣 · B − A（日均，含同站）"));
+    const cells=new Map(),origins=new Set(),destinations=new Set();
+    pair.forEach((p,i)=>{
+      for(const e of p.edges){
+        const a=districtOf(e.a), b=districtOf(e.b), key=a+"→"+b;
+        origins.add(a);destinations.add(b);
+        cells.set(key,(cells.get(key)||0)+(i?1:-1)*e.count/p.days);
+      }
+    });
+    const scroll=node("div"), table=node("table");
+    scroll.className="matrix-scroll";scroll.style.maxHeight="42vh";table.className="matrix";
+    const header=table.createTHead().insertRow();
+    for(const name of ["借／還",...destinations])header.append(node("th",name));
+    const body=table.createTBody();
+    for(const a of origins){
+      const row=body.insertRow();row.append(node("th",a));
+      for(const b of destinations){
+        const n=cells.get(a+"→"+b)||0,cell=row.insertCell();
+        cell.textContent=Math.abs(n)<.0005?"—":(n>0?"+":"")+n.toFixed(3);
+        cell.style.background=n>.0005?"#793e30":n<-.0005?"#25466a":"#253338";
+      }
+    }
+    scroll.append(table);matrix.append(scroll);byId("diff").prepend(matrix);
+    dialog.showModal();redraw();
+  };
 }
 
 init();

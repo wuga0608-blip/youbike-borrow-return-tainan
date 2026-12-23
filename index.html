@@ -97,6 +97,62 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
  .map-legend:not(.legend-open) .legend-content{display:none}
  .legend-content{border:1px solid var(--line);border-radius:8px;background:#131d1ff5;padding:.5rem .6rem;margin-bottom:.35rem;max-height:48dvh;overflow:auto}
 }
+
+.tools,.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+.tools>*{flex:1 1 42%;min-width:0}
+.tabs{position:sticky;top:0;z-index:3;background:var(--panel);padding:6px 0}
+.tabs button{flex:1;font-size:14px;padding:8px 2px}
+.tabs button[aria-pressed=true]{background:#a0efd4;color:#102520}
+#brief,.memo{font-size:14px;line-height:1.65;white-space:pre-line;color:#c6d8d6}
+#brief{padding:10px 12px;background:#203636;border-radius:9px;border-left:3px solid #84e5c4}
+#brief b{color:#abf4db}
+#brief button{width:100%;margin-top:6px;color:#ffdd96}
+#style-note{max-width:215px}
+#widths span{display:inline-block;width:19px;vertical-align:middle;background:currentColor;margin:0 4px}
+#analysis h3,#overview h3{font-size:15px;color:#9de9d4;margin:18px 0 8px}
+.rank{width:100%;text-align:left;display:flex;justify-content:space-between;gap:8px;font-size:13px;margin:4px 0;padding:8px;align-items:center;line-height:1.45}
+.rank b{color:#bcfbe5;white-space:nowrap}
+#compare{width:min(96vw,1200px);max-height:94dvh;overflow:auto}
+#compare canvas{width:100%;background:#13262a;touch-action:none}
+#compare .duo{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#compare p{font-size:13px}
+#compare h3{font-size:16px}
+#compare[open]{display:block}
+#compare .tools>*{flex:0 1 auto}
+#heat .tools>*{flex:1 1 130px}
+#panel-content [hidden],#heat [hidden],#compare [hidden]{display:none!important}
+#panel-content h1{font-size:1.48rem}
+#panel-content button:focus-visible{outline:2px solid #aef4d7}
+#chart{width:100%;height:128px}
+#map.mono{filter:grayscale(1)}
+@media(max-width:770px){#compare .duo{grid-template-columns:1fr}#compare canvas{max-height:29vh;object-fit:contain}.rank{min-height:44px}.tabs button{min-height:42px}}
+
+#panel-content header #daily{font-size:13px;padding:4px 8px;margin:6px 0}
+#brief{margin:3px 0 10px}
+#detail{min-height:0}
+#compare .duo p{min-height:62px}
+#heat .tools{flex-shrink:0}
+#heat .tools button{min-height:32px;padding:5px;font-size:14px}
+#heat .tools select{font-size:14px}
+#heat .tools button[aria-pressed=true]{background:#99eacb;color:#152a28}
+@media(max-width:770px){
+ #heat .tools>*{flex:1 1 28%;min-width:0}
+ #heat .tools select{padding:4px}
+ #heat .tools{gap:3px;margin:3px 0}
+ #heat[open]{overflow:auto}
+ #heat .matrix-scroll{min-height:155px}
+ #panel-content:not([data-current=overview]) header{display:none}
+ #panel-content:not([data-current=overview]) .tabs{margin-top:0}
+ #panel-content:not([data-current=overview]) #context{display:block}
+}
+#context{display:none}
+@media(max-width:770px){
+ #heat .matrix th:first-child{min-width:90px;width:90px}
+ #heat .matrix th:not(:first-child){min-width:84px;max-width:112px;white-space:normal}
+ #heat .matrix th{font-size:13px;line-height:1.3}
+ #heat .matrix td button{min-height:40px}
+ #heat .heat-note{font-size:12px;line-height:1.4}
+}
 </style>
 </head>
 <body>
@@ -154,7 +210,7 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
     <div>弧線方向｜從借車站向外漸變</div>
     <div class="arc-ramp" id="arc-ramp" aria-hidden="true"></div><div class="arc-ramp-labels"><span>借車端</span><span>離借車站較遠</span></div>
     <p class="legend-ends">弧線終點是還車站，短程可能只呈現藍綠色。</p>
-    <div>弧線粗細｜旅次筆數</div>
+    <div><div id="widths">線寬（筆）</div><div id="style-note"></div></div>
    </div>
    <div class="legend-symbols"><span><i class="base-key"></i>計畫區範圍</span><span><i class="dot"></i>站點</span><span><i class="nearby-key"></i>範圍內站點</span><span><i class="dot origin"></i>已選連線借車點</span><span><i class="dot anchor"></i>還車點／已選站點</span><span><i class="path-symbol"></i>自行車道</span></div>
    <div class="loop-scale" id="loop-scale" hidden><p>同站借還｜當期筆數對應半徑</p><div class="loop-scale-items" id="loop-scale-items"></div></div>
@@ -163,10 +219,10 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
  </div>
  <aside class="panel">
   <button type="button" class="mobile-toggle" id="panel-toggle" aria-expanded="false" aria-controls="panel-content"><span>臺南 YouBike 借還流向</span><span id="panel-action">展開篩選</span></button>
-  <div class="panel-content" id="panel-content">
+  <div class="panel-content" id="panel-content" data-current="overview"><div class="memo" id="context"></div>
    <header>
     <p class="kicker">公共自行車｜站間起訖</p>
-    <h1>臺南 YouBike<br>借還流向</h1>
+    <h1>臺南 YouBike 借還流向</h1>
     <div class="profile-switch" id="profiles" role="group" aria-label="旅次群像">
      <button type="button" data-profile="all" aria-pressed="true">全部旅次</button>
      <button type="button" data-profile="weekday" aria-pressed="false">週間群像</button>
@@ -177,9 +233,16 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
     <p class="total"><strong id="total">—</strong> <span>筆借還旅次</span></p>
     <p class="summary" id="summary" aria-live="polite"></p>
     <p class="scope-note" id="scope-note"></p>
-    <button type="button" class="heat-open" id="heat-open" aria-haspopup="dialog" disabled>查看借還熱圖</button>
+    <button id="daily" aria-pressed="false">切換日均</button><div id="brief" role="status"></div>
+<div class="tools">
+<select id="theme" aria-label="底圖"><option value="dark">深色底圖</option><option value="paper">淺色製圖</option><option value="mono">黑白報告</option></select>
+<select id="design" aria-label="流向樣式"><option value="arrow">方向箭頭</option><option value="classic">漸層展示</option><option value="motion">動態光點</option><option value="net">借還失衡</option></select></div>
+<button type="button" class="heat-open" id="heat-open" aria-haspopup="dialog" disabled>起訖矩陣 OD</button>
    </header>
-   <section aria-label="旅次篩選">
+   <nav class="tabs" aria-label="分析面板"><button data-page="overview" aria-pressed="true">總覽</button><button data-page="filters">篩選</button><button data-page="analysis">分析</button><button data-page="quality">口徑</button></nav>
+<div id="overview"><div class="tools"><button id="pin">記錄 A</button><button id="versus" disabled>與目前比較</button></div><p class="memo" id="saved">記錄一組條件，再切換期間、群像或方向。</p><div id="ranking"></div></div>
+<section id="analysis" hidden><div id="stats" class="memo"></div><div id="station-info"></div><button id="trend">查看 36 個月趨勢</button><label class="memo"><input type="checkbox" id="stable"> 僅計兩端站點每月皆有紀錄的旅次</label><div id="series" class="memo"></div></section>
+   <section hidden id="filters" aria-label="旅次篩選">
     <div class="detail" id="detail" aria-live="polite">點選站點、弧線或自行車道查看明細。</div>
     <label class="field" for="month">統計期間<span class="month-hint" id="month-hint">滑鼠停在清單上可用滾輪</span></label>
     <div class="period-controls">
@@ -198,7 +261,10 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
     <select id="return"></select>
     <div class="row"><button type="button" id="centre-view">定位臺南市中心</button></div>
     <div class="flow-settings" role="group" aria-label="地圖連線門檻">
-     <div class="flow-controls"><label for="min-flow">每個借還方向至少</label><input type="number" id="min-flow" aria-label="每個借還方向最少旅次筆數" aria-describedby="flow-direction-note flow-period-note" min="1" max="9999999" step="1" inputmode="numeric" value="150"><span>筆才畫</span></div>
+     <label class="field" for="rule">站間連線顯示方式</label>
+<select id="rule"><option value="fixed">固定筆數</option><option value="day">日均門檻</option><option value="10">前 10 條</option><option value="30">前 30 條</option><option value="50">前 50 條</option><option value="100">前 100 條</option><option value="p50">涵蓋 50% 旅次</option><option value="p70">涵蓋 70% 旅次</option><option value="p90">涵蓋 90% 旅次</option></select>
+<label id="day-wrap" hidden>日均至少（筆）<input type="number" min="0.001" value="0.1" step="0.01" id="day-min"></label>
+<div class="flow-controls"><label for="min-flow">每個借還方向至少</label><input type="number" id="min-flow" aria-label="每個借還方向最少旅次筆數" aria-describedby="flow-direction-note flow-period-note" min="1" max="9999999" step="1" inputmode="numeric" value="150"><span>筆才畫</span></div>
      <p class="flow-note" id="flow-direction-note">門檻只套用在站間連線，A 借 B 還、B 借 A 還各算一條。</p>
      <p class="flow-note" id="flow-period-note">切換單月時沿用目前門檻。切換至跨月合計時帶入 1,000 筆。</p>
      <div class="flow-presets" id="flow-presets" role="group" aria-label="快速選擇最少旅次"></div>
@@ -213,7 +279,7 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
      <button type="button" class="helper-button" id="lower-flow" hidden></button>
     </div>
    </section>
-   <section aria-label="圖層">
+   <section hidden id="existing" aria-label="圖層">
     <div class="checks">
      <label><input type="checkbox" id="show-links" checked>顯示站間連線</label>
      <label><input type="checkbox" id="paths" checked>顯示自行車道</label>
@@ -226,7 +292,7 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
      <p>站對有雙向旅次時，再點一次已選連線即可切換借還方向。</p>
     </details>
    </section>
-   <section class="source" aria-label="資料來源與統計口徑">
+   <section hidden id="quality" class="source" aria-label="資料來源與統計口徑"><div id="audit" class="memo"></div>
     <details><summary>資料來源與統計口徑</summary>
      <p id="data-note"></p><p id="coverage"></p>
      <p>票證依借車月份統計，採站點代碼精確比對。站點與自行車道為圖資快照。弧線表示借還站對，線寬隨旅次增加，弧線形狀為示意。</p>
@@ -239,19 +305,23 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
   </div>
  </aside>
 </main>
+<dialog id="compare"><div class="dialog-head"><h2>同尺度比較</h2><form method="dialog"><button>關閉</button></form></div>
+<div class="tools"><button id="less">縮小</button><button id="more">放大</button><button id="delta">差值圖</button></div>
+<div class="duo"><div><p id="cap-a"></p><canvas id="left"></canvas></div><div><p id="cap-b"></p><canvas id="right"></canvas></div></div><p id="change"></p><div id="diff"></div></dialog>
 <dialog id="heat" aria-labelledby="heat-title">
- <div class="dialog-head"><div><h2 id="heat-title">YouBike 借還熱圖</h2><p class="muted" id="matrix-period"></p></div><form method="dialog"><button type="submit" autofocus>關閉熱圖</button></form></div>
+ <div class="dialog-head"><div><h2 id="heat-title">旅次起訖矩陣 OD</h2><p class="muted" id="matrix-period"></p></div><form method="dialog"><button type="submit" autofocus>關閉矩陣</button></form></div>
  <div class="matrix-switch" id="matrix-modes" role="group" aria-label="熱圖統計層級">
   <button type="button" data-matrix="district" aria-pressed="false">行政區起訖</button>
   <button type="button" data-matrix="station" aria-pressed="true">站點起訖</button>
  </div>
- <p class="heat-note" id="matrix-description"></p>
+ <div class="tools"><select id="unit" aria-label="矩陣單位"><option value="count">旅次量</option><option value="row">占起點比例</option><option value="col">占終點比例</option></select><select aria-label="色階" id="bins"><option value="fixed">固定級距</option><option value="quant">分位數</option><option value="log">對數</option></select><button id="order" aria-pressed="false">依量排序</button><button id="exclude" aria-pressed="false">排除同站</button><button id="csv">CSV</button></div>
+<p class="heat-note" id="matrix-description"></p>
  <div class="matrix-scroll" id="matrix-scroll" tabindex="0" aria-label="可捲動的借還站矩陣"></div>
  <div class="heat-key" id="heat-key" aria-label="旅次筆數圖例"></div>
 </dialog>
 <script defer src="bike-data.js?v=week-profiles"></script>
 <script defer src="basemap.js?v=site-boundary"></script>
 <script defer src="osm-data.js"></script>
-<script defer src="map.js?v=centered-heatmap-flat"></script>
+<script defer src="map.js?v=od-research-1"></script>
 </body>
 </html>
