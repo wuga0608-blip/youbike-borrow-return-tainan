@@ -355,8 +355,22 @@ function resize() {
   invalidate();
 }
 
+let desktopMoving=false, settleTimer;
+function desktopPreview() {
+  if (!desktopMoving) {
+    desktopMoving=true;
+    resizeCanvas();
+  }
+  clearTimeout(settleTimer);
+  settleTimer=setTimeout(()=>{
+    desktopMoving=false;
+    resizeCanvas();
+    invalidate();
+  },145);
+}
+
 function resizeCanvas() {
-  camera.pixel = Math.min(devicePixelRatio || 1,touchMoving || sliderMoving ? 1 : 2);
+  camera.pixel = Math.min(devicePixelRatio || 1,touchMoving || desktopMoving || sliderMoving ? 1 : 2);
   const width = Math.round(camera.w*camera.pixel), height = Math.round(camera.h*camera.pixel);
   if (canvas.width!==width) canvas.width = width;
   if (canvas.height!==height) canvas.height = height;
@@ -395,53 +409,53 @@ function visiblePoint([x,y], padding=0) {
   return x > -padding && y > -padding && x < camera.w+padding && y < camera.h+padding;
 }
 
-function drawBase(preview=false) {
-  ctx.fillStyle = "#10191d";
+function drawBase(preview=false,paper=false) {
+  ctx.fillStyle = (paper?"#f8fafb":"#10191d");
   ctx.fillRect(0,0,camera.w,camera.h);
   ctx.save();
   groundTransform();
-  ctx.fillStyle = "#182527";
+  ctx.fillStyle = (paper?"#f2f3ef":"#182527");
   ctx.fill(geometry.districts,"evenodd");
   const streetMap = geometry.osm;
   if (streetMap) {
     const bounds = viewportGroundBounds();
-    ctx.fillStyle = "#142932";
+    ctx.fillStyle = (paper?"#d6e8ef":"#142932");
     ctx.fill(visibleOsmPath(streetMap.water,bounds),"evenodd");
     if (camera.scale>.022) {
-      ctx.fillStyle = "#1d302b";
+      ctx.fillStyle = (paper?"#e0ebda":"#1d302b");
       ctx.fill(visibleOsmPath(streetMap.parks,bounds),"evenodd");
-      if (!preview) stroke(visibleOsmPath(streetMap.minor,bounds),"#28363a",camera.scale>.055 ? .88 : .58);
+      if (!preview) stroke(visibleOsmPath(streetMap.minor,bounds),(paper?"#d7dcd9":"#28363a"),camera.scale>.055 ? .88 : .58);
     }
     if (!preview && camera.scale>.075) {
-      ctx.fillStyle = "#272f30";
+      ctx.fillStyle = (paper?"#e0e2df":"#272f30");
       ctx.fill(visibleOsmPath(streetMap.buildings,bounds),"evenodd");
     }
-    stroke(visibleOsmPath(streetMap.rivers,bounds),"#294550",camera.scale>.035 ? 1.4 : .82);
+    stroke(visibleOsmPath(streetMap.rivers,bounds),(paper?"#adcbd4":"#294550"),camera.scale>.035 ? 1.4 : .82);
     if (!preview || camera.scale>.022) {
-      stroke(visibleOsmPath(streetMap.streets,bounds),"#35454a",camera.scale>.035 ? 1.22 : .63);
+      stroke(visibleOsmPath(streetMap.streets,bounds),(paper?"#c6cbc9":"#35454a"),camera.scale>.035 ? 1.22 : .63);
     }
-    stroke(visibleOsmPath(streetMap.main,bounds),"#4a585b",camera.scale>.035 ? 1.75 : .85);
-    stroke(visibleOsmPath(streetMap.rail,bounds),"#637276",.85,[2,4]);
+    stroke(visibleOsmPath(streetMap.main,bounds),(paper?"#a8b3b4":"#4a585b"),camera.scale>.035 ? 1.75 : .85);
+    stroke(visibleOsmPath(streetMap.rail,bounds),(paper?"#75878b":"#637276"),.85,[2,4]);
   } else {
     stroke(geometry.roads,"#2d3b3d",camera.scale>.045 ? 1.1 : .65);
     stroke(geometry.rail,"#667578",.8,[2,4]);
     stroke(geometry.hsrail,"#526267",.8,[5,4]);
   }
-  stroke(geometry.districts,"#4a6260",.7,[3,5]);
-  ctx.fillStyle = "#4caa8736";
+  stroke(geometry.districts,(paper?"#849194":"#4a6260"),.7,[3,5]);
+  ctx.fillStyle = (paper?"#46b69022":"#4caa8736");
   ctx.fill(geometry.site,"evenodd");
-  stroke(geometry.site,"#9cefd4",2.6);
+  stroke(geometry.site,(paper?"#087455":"#9cefd4"),2.6);
   hitPaths = [];
   if (byId("paths").checked) {
     for (const route of geometry.routes) {
       const active = route.name===state.route || state.selected?.route===route;
-      stroke(route.shape,active ? "#ead7ff" : state.route ? "#8e79a460" : "#c5a7ff",
+      stroke(route.shape,active ? (paper?"#533583":"#ead7ff") : state.route ? "#8e79a460" : (paper?"#8f6fab":"#c5a7ff"),
         active ? 2.7 : 1.4,[5,3]);
       hitPaths.push(route);
     }
   }
   ctx.restore();
-  ctx.fillStyle = "#91ada78f";
+  ctx.fillStyle = (paper?"#637376":"#91ada78f");
   ctx.font = '13px "Microsoft JhengHei",sans-serif';
   ctx.textAlign = "center";
   for (const [name,p] of geometry.labels) {
@@ -453,10 +467,10 @@ function drawBase(preview=false) {
     ctx.save();
     ctx.textBaseline = "middle";
     ctx.font = 'bold 13px "Microsoft JhengHei",sans-serif';
-    ctx.strokeStyle = "#122025";
+    ctx.strokeStyle = (paper?"#ffffff":"#122025");
     ctx.lineWidth = 3.5;
     ctx.strokeText("計畫區",...label);
-    ctx.fillStyle = "#bafbe6";
+    ctx.fillStyle = (paper?"#145947":"#bafbe6");
     ctx.fillText("計畫區",...label);
     ctx.restore();
   }
@@ -546,7 +560,7 @@ function drawArc(arc, highlighted, fast, preview) {
   const alpha = state.selected ? (highlighted ? .97 : .14) : Math.min(.67,.29+intensity*.10);
   const alongX = rise && Math.abs(dx)>=Math.max(3,Math.abs(dy)*.2);
   const useGradient = fast && (!rise || alongX || preview);
-  const steps = useGradient && !rise ? 1 : style.steps;
+  const steps = !rise ? 1 : preview ? 5 : style.steps;
   const path = [];
   for (let i=0;i<=steps;i++) {
     const t = i/steps;
@@ -556,7 +570,11 @@ function drawArc(arc, highlighted, fast, preview) {
   ctx.lineWidth = (highlighted ? 1.5 : 0)+flowWidth(edge.count);
   ctx.beginPath();
   ctx.moveTo(x,y);
-  if (byId("theme").value!=="dark" && byId("design").value!=="classic") {
+  if (preview) {
+    ctx.strokeStyle=byId("theme").value==="dark"?"#70dfd4":"#006988";
+    if (rise) ctx.quadraticCurveTo(x+dx/2,controlY,endX,endY);
+    else ctx.lineTo(endX,endY);
+  } else if (byId("theme").value!=="dark" && byId("design").value!=="classic") {
     ctx.strokeStyle=byId("theme").value==="mono"?"#111":"#006988";
     ctx.quadraticCurveTo(x+dx/2,controlY,endX,endY);
   } else if (useGradient) {
@@ -582,17 +600,22 @@ function drawArc(arc, highlighted, fast, preview) {
   }
   ctx.stroke();
   ctx.globalAlpha = 1;
-  const design=byId("theme").value==="mono"?"arrow":byId("design").value;
+  const design=byId("theme").value==="mono" || reducedMotion.matches && byId("design").value==="motion"?"arrow":byId("design").value;
   if (!preview && design!=="classic" && Math.hypot(dx,dy)>13) {
-    const t=design==="motion" ? (performance.now()%3200)/3200 : .68;
+    if (design==="motion") {
+      movingDots.push({x,y,dx,dy,rise,dim:alpha<=.2});
+      arc.path=path;
+      hitArcs.push(arc);
+      return;
+    }
+    const t=.68;
     ctx.save();
     ctx.translate(x+dx*t,y+dy*t-4*rise*t*(1-t));
     ctx.rotate(Math.atan2(dy-4*rise*(1-2*t),dx));
     ctx.globalAlpha=alpha>.2 ? .95 : .14;
     ctx.fillStyle=byId("theme").value==="dark"?"#fff":"#132d3c";
     ctx.beginPath();
-    if(design==="motion") ctx.arc(0,0,2.8,0,Math.PI*2);
-    else {ctx.moveTo(5,0);ctx.lineTo(-4,3.6);ctx.lineTo(-4,-3.6);ctx.closePath();}
+    ctx.moveTo(5,0);ctx.lineTo(-4,3.6);ctx.lineTo(-4,-3.6);ctx.closePath();
     ctx.fill();ctx.restore();
   }
   arc.path = path;
@@ -625,23 +648,66 @@ function drawStationLinks(held,station,fast,preview) {
   }
 }
 
+// Keep the expensive map still. Only the moving points need a new frame.
+const dotCanvas=document.createElement("canvas");
+dotCanvas.setAttribute("aria-hidden","true");
+dotCanvas.style.cssText="position:absolute;inset:0;pointer-events:none;display:none";
+canvas.after(dotCanvas);
+const dots=dotCanvas.getContext("2d");
+let movingDots=[],dotFrame=0,lastDot=-Infinity;
+function animateDots(time) {
+  dotFrame=0;
+  if (!movingDots.length || document.hidden || document.querySelector("dialog[open]")) return;
+  if (time-lastDot>=32) {
+    lastDot=time;
+    dots.clearRect(0,0,camera.w,camera.h);
+    const t=(time%3200)/3200;
+    for(const dim of [true,false]){
+      dots.globalAlpha=dim ? .14 : .95;
+      dots.beginPath();
+      for(const p of movingDots){
+        if(p.dim!==dim)continue;
+        const x=p.x+p.dx*t,y=p.y+p.dy*t-4*p.rise*t*(1-t);
+        dots.moveTo(x+2.8,y);
+        dots.arc(x,y,2.8,0,2*Math.PI);
+      }
+      dots.fill();
+    }
+  }
+  dotFrame=requestAnimationFrame(animateDots);
+}
+function scheduleDots(){
+  cancelAnimationFrame(dotFrame);
+  dotCanvas.style.display=movingDots.length?"block":"none";
+  if(!movingDots.length)return;
+  const ratio=Math.min(camera.pixel,1.5);
+  dotCanvas.width=Math.round(camera.w*ratio);
+  dotCanvas.height=Math.round(camera.h*ratio);
+  dots.setTransform(ratio,0,0,ratio,0,0);
+  dots.fillStyle=byId("theme").value==="dark"?"#fff":"#132d3c";
+  lastDot=-Infinity;
+  dotFrame=requestAnimationFrame(animateDots);
+}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden && movingDots.length)scheduleDots();});
+for(const dialog of document.querySelectorAll("dialog")) dialog.addEventListener("close",()=>{if(movingDots.length)scheduleDots();});
+reducedMotion.addEventListener("change",invalidate);
+
 function draw(time=performance.now()) {
+  movingDots=[];
   if (mobileMotion) advanceMobileMotion(time);
   frame = 0;
   if (!camera.scale || !geometry) return;
   ctx.setTransform(camera.pixel,0,0,camera.pixel,0,0);
   ctx.lineJoin = ctx.lineCap = "round";
-  const preview = touchMoving || sliderMoving;
+  const preview = touchMoving || desktopMoving || sliderMoving;
   const paper = byId("theme").value!=="dark";
   const design = byId("design").value;
-  if(paper) ctx.filter="invert(1) grayscale(1)";
-  drawBase(preview);
-  ctx.filter="none";
+  drawBase(preview,paper);
   hitArcs = [];
   hitPoints = [];
   const held = state.pairs ? state.selected?.edge : null;
   const station = state.selected?.station?.id;
-  const fastArcs = compactLayout.matches;
+  const fastArcs = true;
   for (const edge of state.visible) {
     if (edge.a===edge.b && edge!==held) drawLoop(edge,station===edge.a);
   }
@@ -654,7 +720,7 @@ function draw(time=performance.now()) {
   ctx.font = '12px "Microsoft JhengHei",sans-serif';
   const scope = scopeStations.get(state.view);
   const boxes=[];
-  const showLabels = byId("labels").checked && camera.scale>.045;
+  const showLabels = !preview && byId("labels").checked && camera.scale>.045;
   for (const station of stations) {
     const p = project(station.p);
     if (!visiblePoint(p,8)) continue;
@@ -680,7 +746,7 @@ function draw(time=performance.now()) {
       ctx.stroke();
     }
     hitPoints.push({station,p});
-    if (active || showLabels || (state.hubs?.has(station.id) && camera.scale>.025)) {
+    if (active || showLabels || (!preview && state.hubs?.has(station.id) && camera.scale>.025)) {
       const [x,y]=p,w=ctx.measureText(station.name).width+12;
       if(!active && boxes.some(([u,v,l])=>Math.abs(y-v)<17 && x<u+l && u<x+w)) continue;
       boxes.push([x,y,w]);
@@ -691,7 +757,7 @@ function draw(time=performance.now()) {
       ctx.fillText(station.name,p[0]+7,p[1]-5);
     }
   }
-  if(design==="motion" && byId("theme").value!=="mono" && !preview && !document.hidden && state.visibleLinks.length) invalidate();
+  scheduleDots();
   if(state.view!=="city"){
     ctx.save();
     groundTransform();
@@ -1179,7 +1245,7 @@ async function combinePeriod(loaded,profile,epoch) {
   const allTrips = profile==="all";
   const singleMonth = loaded.length===1;
   const countOffset = profile==="weekend" ? 6 : 4;
-  const yieldBetweenBatches = compactLayout.matches && !singleMonth;
+  const yieldBetweenBatches = !singleMonth;
   let deadline = performance.now()+10;
   for (const records of loaded) {
     for (let index=0; index<records.byteLength; index+=8) {
@@ -1563,6 +1629,7 @@ function bindDesktopMap() {
   canvas.addEventListener("wheel",event => {
     if (inputMode!=="mouse" || !event.deltaY) return;
     event.preventDefault();
+    desktopPreview();
     zoom(Math.exp(-clamp(event.deltaY*(event.deltaMode ? 16 : 1),-150,150)*.003),pointer(event));
     showTip(null,null);
   },{passive:false});
@@ -1585,6 +1652,7 @@ function bindDesktopMap() {
   canvas.addEventListener("pointermove",event => {
     if (!mouse(event)) return;
     if (drag?.id===event.pointerId) {
+      desktopPreview();
       const dx = event.clientX-drag.x, dy = event.clientY-drag.y;
       drag.distance += Math.hypot(dx,dy);
       drag.x = event.clientX;
@@ -1595,11 +1663,13 @@ function bindDesktopMap() {
     }
     if (inputMode!=="mouse") return;
     if (rotationAnchor && !event.buttons) {
+      desktopPreview();
       const [x,y] = rotationAnchor;
       rotationAnchor = [event.clientX,event.clientY];
       rotateDesktop(event.clientX-x,event.clientY-y);
       return;
     }
+    if(desktopMoving)return;
     const p = pointer(event);
     cancelAnimationFrame(hover);
     hover = requestAnimationFrame(() => showTip(p,hit(p,6)));
@@ -2080,6 +2150,7 @@ function switchPage(page){
     button.setAttribute("aria-pressed",active);
     byId(button.dataset.page).hidden=!active;
   }
+  if(page==="analysis")ensureDistances();
   byId("existing").hidden=page!=="filters";
   document.querySelector(".panel").scrollTop=0;
   byId("panel-content").scrollTop=0;
@@ -2199,7 +2270,13 @@ function researchSummary(total,same){
   const busy=[...state.balance].filter(v=>v.volume).sort((a,b)=>b.volume-a.volume);
   state.maxVolume=busy[0]?.volume||1;
   state.hubs=new Set(busy.slice(0,6).map(s=>s.id));
-  const links=state.filtered.filter(e=>e.a!==e.b).sort((a,b)=>b.count-a.count);
+  const links=[];
+  for(const edge of state.filtered){
+    if(edge.a===edge.b || (links.length===10 && edge.count<=links[9].count))continue;
+    links.push(edge);
+    links.sort((a,b)=>b.count-a.count);
+    if(links.length>10)links.pop();
+  }
   const ranking=byId("ranking");
   ranking.replaceChildren(node("h3","主要跨站流向 · 前十名"));
   addRows(ranking,links);
@@ -2207,7 +2284,8 @@ function researchSummary(total,same){
   for(const v of busy.slice(0,10)) rank(ranking,stations[v.id].name,fmt(v.volume),v.volume/state.maxVolume,()=>{
     focusStations([v.id]);select({station:stations[v.id]});switchPage("analysis");
   });
-  distanceStats(links,same);
+  state.distancePending=true;
+  if(!byId("analysis").hidden) ensureDistances();
   stationPanel();
 }
 function rank(container,label,value,ratio,action){
@@ -2222,6 +2300,11 @@ function addRows(container,links){
   if(!links.length) container.append(node("p","無跨站旅次"));
   for(const e of links.slice(0,10)) rank(container,stations[e.a].name+" → "+stations[e.b].name,
     fmt(e.count),e.count/links[0].count,()=>focusPair(e));
+}
+function ensureDistances(){
+  if(!state.pairs || !state.distancePending)return;
+  distanceStats(state.filtered.filter(e=>e.a!==e.b),state.total-state.cross);
+  state.distancePending=false;
 }
 function distanceStats(links,same){
   const box=byId("stats");
